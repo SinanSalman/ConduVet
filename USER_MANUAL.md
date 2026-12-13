@@ -28,16 +28,24 @@ Welcome to ConduVet! This manual will guide you through all the features of the 
 
 - **Browser**: Modern web browser (Chrome, Firefox, Safari, Edge)
 - **Connection**: Stable internet connection
-- **Account**: Valid username and password provided by your administrator
+- **Account**: Valid login credentials provided by your administrator
 
 ### First Time Login
 
+Your administrator chooses the login method for the whole instance (`user_auth_mode` in the configuration): **PIN (email OTP)** or **Password**. Only one of the two is offered on the login page.
+
+**PIN login:**
 1. Navigate to the ConduVet login page
-2. Enter your **User ID**
-3. Choose **PIN login** or **Password login**
-4. If using PIN login, the PIN is sent to the email address listed for your user in `users.csv`
-5. Enter the PIN or your password to continue
-6. You will be redirected to the main dashboard
+2. Enter your **User ID** and click **Login with PIN**
+3. A 5-digit PIN is sent to the email address listed for your user in `users.csv`
+4. Enter the PIN to continue
+
+**Password login:**
+1. Navigate to the ConduVet login page
+2. Enter your **User ID** and **password**
+3. Click **Sign In** to continue
+
+You will be redirected to the main dashboard.
 
 ---
 
@@ -63,11 +71,12 @@ After logging in, you'll see a list of available datasets. Each dataset is displ
 
 ### Overview
 
-The data entry interface is divided into three main sections:
+The data entry interface is divided into four main sections:
 
 1. **Top Header Bar** — Shows dataset name, back button, and action buttons
 2. **Data Grid** — The main table showing records
-3. **Context Panel** — Lower section showing field help and edit history
+3. **Status Bar** — Thin strip below the grid showing the total record count, or how many records are displayed when column filters are active (e.g., "24 of 57 rows")
+4. **Context Panel** — Lower section showing field help and edit history
 
 ### Header Bar
 

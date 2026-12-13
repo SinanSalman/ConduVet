@@ -22,14 +22,10 @@ services:
       SECRET_KEY: change-this-in-production
       CORS_ORIGINS: "http://localhost,http://localhost:80,http://localhost:3000"
     volumes:
-      - ./config.yaml:/app/config.yaml:ro
-      - ./users.csv:/app/users.csv:ro
       - backups:/app/backups
     depends_on:
       db:
         condition: service_healthy
-    ports:
-      - "8000:8000"
     develop:
       watch:
         - action: sync

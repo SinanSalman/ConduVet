@@ -33,18 +33,14 @@ router = APIRouter(prefix="/api", tags=["data"])
 # Helpers
 # ---------------------------------------------------------------------------
 
-# All lowercase names that identify the vetting-status column.
-# Includes the current name ("vetted" — boolean) and legacy names
-# ("vetting status", "record vetting status") so existing workbooks
-# continue to work without modification.
-_VETTING_STATUS_FIELDS = {"vetted", "vetting status", "record vetting status"}
+# Lowercase name that identifies the vetting field ("vetted" — boolean).
+_VETTING_STATUS_FIELDS = {"vetted"}
 
 
 def _is_record_vetted(record: DataRecord) -> bool:
-    """Return True if the record's vetting-status field is truthy.
+    """Return True if the record's vetting field is truthy.
 
-    Handles both the new boolean form (True / "true" / "1" / "yes") and the
-    legacy list form (the literal string "Vetted").
+    Accepts booleans and truthy strings ("true" / "1" / "yes").
     """
     data = record.record_data or {}
     for key, value in data.items():
@@ -55,7 +51,7 @@ def _is_record_vetted(record: DataRecord) -> bool:
         if value is None:
             return False
         s = str(value).strip().lower()
-        return s in ("true", "1", "yes", "vetted")
+        return s in ("true", "1", "yes")
     return False
 
 
@@ -359,7 +355,7 @@ def submit_records(
     # --- Persist pass -------------------------------------------------------
     # Fields that live as proper DB columns, not inside record_data JSONB.
     # Strip them from data submissions to prevent stale values in JSONB.
-    _SYSTEM_DATA_FIELDS = {"owner", "group", "vetter", "record vetter", "last updated"}
+    _SYSTEM_DATA_FIELDS = {"owner", "group", "vetter", "last updated"}
 
     saved = 0
     saved_record_ids = []  # Track which records were successfully saved for unlocking

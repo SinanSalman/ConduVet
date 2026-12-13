@@ -9,6 +9,13 @@ auto_logout_minutes: 30  # Optional, defaults to 30
 admin_allowed_ips:
   - "*.*.*.*"
 
+# User authentication mode for ALL users of this instance (required at setup).
+# Choose exactly one — the login page will only offer the selected method and
+# the server enforces it. "otp" requires a complete smtp_config below.
+#   "otp"      — email PIN login
+#   "password" — username/password login
+user_auth_mode: "password"
+
 # PIN authentication settings
 pin_expiration_minutes: 15
 

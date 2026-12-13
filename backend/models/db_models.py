@@ -21,6 +21,9 @@ class AppConfig(Base):
     pin_expiration_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=15)
     smtp_config: Mapped[dict] = mapped_column(JSONB, nullable=True, default={})
     admin_allowed_ips: Mapped[list] = mapped_column(JSONB, nullable=False, default=["*.*.*.*"])
+    # Instance-wide user auth mode: "otp" (email PIN) or "password".
+    # Chosen by the admin at setup; exactly one method is enforced at runtime.
+    auth_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="otp")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

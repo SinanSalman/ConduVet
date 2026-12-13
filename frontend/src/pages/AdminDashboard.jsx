@@ -573,6 +573,12 @@ function ConfigurationTab({ navigate }) {
               <dt className="text-gray-500 w-32 shrink-0">Auto-Logout</dt>
               <dd className="text-gray-800 font-medium">{config.auto_logout_minutes || 30} minute{config.auto_logout_minutes !== 1 ? 's' : ''}</dd>
             </div>
+            <div className="flex gap-2">
+              <dt className="text-gray-500 w-32 shrink-0">Auth Mode</dt>
+              <dd className="text-gray-800 font-medium">
+                {config.auth_mode === 'password' ? 'Password' : 'OTP (email PIN)'}
+              </dd>
+            </div>
           </dl>
         ) : (
           <p className="text-gray-400 text-sm">Could not load configuration.</p>
@@ -589,7 +595,11 @@ function ConfigurationTab({ navigate }) {
           <code className="mx-1 font-mono bg-gray-100 px-1 rounded">admin_pass</code>.
           Optionally include
           <code className="mx-1 font-mono bg-gray-100 px-1 rounded">auto_logout_minutes</code>
-          (1–480 min, default: 30) to set the inactivity timeout.
+          (1–480 min, default: 30) to set the inactivity timeout, or
+          <code className="mx-1 font-mono bg-gray-100 px-1 rounded">user_auth_mode</code>
+          (<code className="mx-1 font-mono bg-gray-100 px-1 rounded">otp</code> or
+          <code className="mx-1 font-mono bg-gray-100 px-1 rounded">password</code>)
+          to switch the login method for all users.
         </p>
         <form onSubmit={handleYamlSubmit} className="space-y-4">
           <div>

@@ -391,6 +391,20 @@ def _run_migrations():
             )
             conn.commit()
 
+        # Migration 016: add auth_mode to app_config (instance-wide user auth method).
+        # Existing installs default to 'otp' to match the previous primary login flow.
+        result = conn.execute(
+            text(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_name = 'app_config' AND column_name = 'auth_mode'"
+            )
+        )
+        if result.fetchone() is None:
+            conn.execute(
+                text("ALTER TABLE app_config ADD COLUMN auth_mode VARCHAR(16) NOT NULL DEFAULT 'otp'")
+            )
+            conn.commit()
+
 
 _run_migrations()
 
@@ -400,7 +414,7 @@ _run_migrations()
 app = FastAPI(
     title="ConduVet",
     description="Crowd-sourced tabular data vetting platform",
-    version="0.2.0",
+    version="0.3.0",
 )
 
 # Attach rate limiter and its 429 error handler

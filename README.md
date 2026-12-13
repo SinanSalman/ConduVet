@@ -88,6 +88,7 @@ ConduVet/
 │   │   │   └── DataEntry.jsx     # AG Grid data entry with locking and vetting
 │   │   ├── components/
 │   │   │   ├── ContextPanel.jsx  # Field help + edit history
+│   │   │   ├── GridStatusBar.jsx # Row-count status bar (total / filtered)
 │   │   │   └── ReportViewer.jsx
 │   │   ├── hooks/
 │   │   │   └── useSessionTimeout.js  # Inactivity-based auto-logout
@@ -96,10 +97,10 @@ ConduVet/
 │   ├── Dockerfile
 │   ├── nginx.conf
 │   └── package.json
-├── docker-compose.yml
-├── config.yaml                   # Instance configuration
-└── users.csv                     # User credentials
+└── docker-compose.yml
 ```
+
+> **Note:** `config.yaml` and `users.csv` are **not** repository files. They are prepared by the administrator and uploaded through the Admin Setup wizard (see [First-Run Configuration](#first-run-configuration)); the resulting configuration is stored in the database and the users CSV inside the backend container.
 
 ---
 
@@ -190,6 +191,11 @@ admin_pass: "choose-a-strong-password"
 backup_dir: "./backups"
 auto_logout_minutes: 30
 
+# User authentication mode for all users (required at setup):
+#   "otp" — email PIN login (requires smtp_config below)
+#   "password" — username/password login
+user_auth_mode: "otp"
+
 # Admin login IP allowlist. Each entry is an IPv4 pattern where '*' is a wildcard octet.
 # Examples: "192.168.1.*" (single subnet), "10.0.*.*" (wider range), "*.*.*.*" (any IP).
 admin_allowed_ips:
@@ -212,9 +218,10 @@ smtp_config:
 | `title` | Shown in the header. | ✓ | — |
 | `admin_account` | Username for the admin login at `/admin/login`. | ✓ | — |
 | `admin_pass` | Admin password. Stored as a bcrypt hash. | ✓ | — |
+| `user_auth_mode` | Login method for all users: `otp` (email PIN) or `password`. Exactly one method is offered on the login page and enforced server-side. `otp` requires a valid `smtp_config`. | ✓ (at setup) | `otp` (existing installs) |
 | `backup_dir` | Directory where automatic Excel backups are written. Created if it does not exist. | ✓ | — |
 | `auto_logout_minutes` | Inactivity timeout in minutes (range: 1–480). | optional | 30 |
-| `admin_allowed_ips` | List of IPv4 patterns allowed to access admin login (e.g., `["192.168.1.*", "10.0.0.1"]`). Use `["*.*.*.*"]` to allow any IP. | optional | `["*.*.*.*"]` |
+| `admin_allowed_ips` | List of IPv4 patterns allowed to access the admin API (e.g., `["192.168.1.*", "10.0.0.1"]`). Entries are validated at setup: four dot-separated octets, each `*` or 0–255 without leading zeros; CIDR is not supported. Use `["*.*.*.*"]` to allow any IP. | optional | `["*.*.*.*"]` |
 | `pin_expiration_minutes` | How long PINs remain valid (range: 1–1440 minutes). | optional | 15 |
 | `smtp_config` | Email server configuration for PIN delivery. See below. | optional* | {} |
 
@@ -225,7 +232,7 @@ smtp_config:
 - `password` — SMTP password (use Gmail app passwords for Gmail accounts) — optional (omit for no-auth SMTP)
 - `use_tls` — Use TLS encryption (optional, default: `true`)
 
-**Note:** `smtp_config` is required if you want PIN-based email authentication. If omitted, only password authentication will work.
+**Note:** `smtp_config` is required when `user_auth_mode` is `"otp"` — setup and config updates reject that combination if SMTP `host`/`username` are missing. If you don't want to configure SMTP, use `user_auth_mode: "password"`.
 
 **Example Configurations:**
 
@@ -235,6 +242,7 @@ title: "My Instance"
 admin_account: "admin"
 admin_pass: "strong-password"
 backup_dir: "./backups"
+user_auth_mode: "otp"
 pin_expiration_minutes: 15
 
 smtp_config:
@@ -494,23 +502,25 @@ Set these in `docker-compose.yml` (under `backend.environment`) or as shell envi
 
 ### Login Methods
 
-ConduVet supports two authentication methods:
+ConduVet supports two authentication methods. The administrator selects **exactly one** for the whole instance at setup time via `user_auth_mode` in `config.yaml` (`otp` or `password`). The login page offers only the selected method, and the server rejects the other one at the API level, so the choice cannot be bypassed.
 
-1. **PIN-Based Email Authentication (Primary)**
+1. **PIN-Based Email Authentication (`user_auth_mode: "otp"`)**
    - Users enter their User ID on the login page
    - A random 5-digit PIN is sent to the email address stored for that user in `users.csv`
    - Users enter the PIN to log in
    - PINs expire after `pin_expiration_minutes` (default: 15 minutes, configured in config.yaml)
-   - Requires SMTP configuration in `config.yaml` under `smtp_config` section
+   - Requires SMTP configuration in `config.yaml` under the `smtp_config` section; setup rejects `otp` without a usable SMTP config
 
-2. **Password Authentication (Fallback)**
-   - Traditional username/password login available as fallback
-   - Click "Use Password" on the login page to switch to password mode
+2. **Password Authentication (`user_auth_mode: "password"`)**
+   - Users enter their User ID and password on the login page
    - Passwords are stored as bcrypt hashes; plaintext is never persisted
+
+The **admin account always logs in with a password** (IP-restricted via `admin_allowed_ips`), regardless of `user_auth_mode`. To switch modes later, re-upload the config YAML with a different `user_auth_mode` value from the admin dashboard.
 
 ### General Security
 
 - All routes except `/admin/setup`, `/admin/login`, and `/api/auth/*` require a valid JWT.
+- **Admin IP allowlist**: when `admin_allowed_ips` is configured, every `/api/admin/*` API route (not just login) rejects requests from non-allowed source IPs — a stolen admin token is useless from a blocked IP. The source IP comes from nginx's `X-Real-IP`, so never publish the backend port directly; keep it reachable only through the frontend's nginx proxy.
 - User and admin tokens expire after **8 hours**.
 - The authentication logic is behind a pluggable `AuthProvider` interface (`backend/auth/ldap_stub.py`). The default implementation checks bcrypt hashes against the database. To switch to LDAP or SAML, implement the provider interface — no other code needs to change.
 - **Rate limiting** is applied to login endpoints via slowapi to prevent brute-force attacks.

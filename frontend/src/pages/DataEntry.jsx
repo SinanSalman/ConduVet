@@ -24,6 +24,7 @@ import {
 } from '../api'
 import { parseDataType, validateCell, formatDate, formatDateTime, formatDateByFormat, renderUrlsAsLinks, normalizeDateString, toBoolean } from '../utils/schemaHelpers.jsx'
 import ContextPanel from '../components/ContextPanel'
+import GridStatusBar from '../components/GridStatusBar'
 
 ModuleRegistry.registerModules([ClientSideRowModelModule])
 
@@ -33,12 +34,10 @@ ModuleRegistry.registerModules([ClientSideRowModelModule])
 // System columns are managed explicitly in buildColumnDefs.
 // They must be excluded from the schema-driven loop to prevent duplicates,
 // because some workbooks include these fields in their Schema sheet as well.
-const SYSTEM_FIELD_NAMES = new Set(['owner', 'group', 'vetter', 'record vetter', 'last updated', 'record status'])
+const SYSTEM_FIELD_NAMES = new Set(['owner', 'group', 'vetter', 'last updated', 'record status'])
 
-// Lowercase names that identify the vetting-status field. Includes the
-// current name ("vetted" — boolean) and legacy names ("vetting status",
-// "record vetting status") so existing workbooks continue to work.
-const VETTING_STATUS_FIELDS = new Set(['vetted', 'vetting status', 'record vetting status'])
+// Lowercase name that identifies the vetting field ("vetted" — boolean).
+const VETTING_STATUS_FIELDS = new Set(['vetted'])
 
 /**
  * Build AG Grid column definitions from schema.
@@ -328,11 +327,6 @@ function buildColumnDefs(
 
   // ── System columns (always read-only for users, always last) ──────────────
 
-  // Vetter — who is assigned to vet this record (admin-only)
-  if (isAdmin) {
-    // Legacy per-record vetter assignment is no longer used.
-  }
-
   // Record Status (system status: New / Updated / Old / Archived)
   cols.push({
     field: 'record_status',
@@ -468,6 +462,24 @@ export default function DataEntry({ isAdmin = false }) {
   const dirtyIds = useRef(new Set())
   const gridRef = useRef(null)
 
+  // Status-bar stat: rows currently displayed after column filtering.
+  // The total comes straight from rowData at render time; only the
+  // filter-aware displayed count needs the grid API.
+  const [displayedRowCount, setDisplayedRowCount] = useState(0)
+
+  const updateGridStats = useCallback(() => {
+    const api = gridRef.current?.api
+    if (!api) return
+    setDisplayedRowCount(api.getDisplayedRowCount())
+  }, [])
+
+  // Sync the displayed count when row data changes — covers the initial load
+  // (the grid may mount with data already present, so onModelUpdated alone
+  // is not guaranteed to fire) and periodic refreshes.
+  useEffect(() => {
+    updateGridStats()
+  }, [rowData, updateGridStats])
+
   // Focused cell state for context panel
   const [focusedCell, setFocusedCell] = useState(null)
 
@@ -536,7 +548,7 @@ export default function DataEntry({ isAdmin = false }) {
 
       if (vettingStatusField) {
         const parsed = parseDataType(vettingStatusField.data_type)
-        // Boolean "Vetted" defaults to false; legacy list-based "Vetting Status" → "Unvetted".
+        // Defaults: false for Boolean vetting fields, 'Unvetted' for list-style ones.
         copiedData[vettingStatusField.field_name] =
           parsed.type === 'boolean' ? false : 'Unvetted'
       }
@@ -801,7 +813,7 @@ export default function DataEntry({ isAdmin = false }) {
 
       if (vettingStatusField) {
         const parsed = parseDataType(vettingStatusField.data_type)
-        // Boolean "Vetted" defaults to false; legacy list-based "Vetting Status" → "Unvetted".
+        // Defaults: false for Boolean vetting fields, 'Unvetted' for list-style ones.
         newRecord.data[vettingStatusField.field_name] =
           parsed.type === 'boolean' ? false : 'Unvetted'
       }
@@ -1056,6 +1068,8 @@ export default function DataEntry({ isAdmin = false }) {
           onCellValueChanged={onCellValueChanged}
           onCellFocused={onCellFocused}
           onCellEditingStarted={onCellEditingStarted}
+          onFilterChanged={updateGridStats}
+          onModelUpdated={updateGridStats}
           style={{ height: '100%', width: '100%' }}
           enableRangeSelection={false}
           stopEditingWhenCellsLoseFocus={true}
@@ -1066,6 +1080,10 @@ export default function DataEntry({ isAdmin = false }) {
           suppressCopySingleCellRanges={false}
         />
       </div>
+
+      {/* Status bar — total / filtered row count (replicates the AG Grid
+          Enterprise status bar on the free Community tier) */}
+      <GridStatusBar total={rowData.length} displayed={displayedRowCount} />
 
       {/* Context Panel — fixed ~300px height */}
       <div className="shrink-0" style={{ height: '280px' }}>

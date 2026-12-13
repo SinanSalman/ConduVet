@@ -38,7 +38,56 @@ from services.excel_service import export_excel, parse_excel
 from services.schema_parser import parse_data_type
 from services.session_service import expire_stale_sessions
 
-router = APIRouter(prefix="/api/admin", tags=["admin"])
+# Paths exempt from the admin IP allowlist check:
+# - /api/admin/status: public — used by the login/setup pages to learn whether
+#   the instance is configured (and which auth mode it uses).
+# - /api/admin/setup: one-time initial setup; no allowlist exists yet, and once
+#   the app is configured the endpoint rejects with 400 regardless of IP.
+_ADMIN_IP_EXEMPT_PATHS = frozenset({"/api/admin/status", "/api/admin/setup"})
+
+
+def get_client_ip(request: Request) -> str:
+    """Resolve the client IP for an admin request.
+
+    Nginx overwrites X-Real-IP with the address it received from the client.
+    The backend's socket peer is the Docker network gateway/NAT address.
+    """
+    client_ip = (request.headers.get("x-real-ip") or "").strip()
+    if not client_ip:
+        client_ip = request.client.host if request.client else ""
+    return client_ip
+
+
+def require_admin_ip(request: Request, db: Session = Depends(get_db)):
+    """Router-level guard enforcing admin_allowed_ips on every /api/admin/* route.
+
+    Runs before route handlers, so the IP allowlist cannot be bypassed by
+    calling admin endpoints directly — even with a valid admin token.
+    """
+    if request.url.path in _ADMIN_IP_EXEMPT_PATHS:
+        return
+    config = db.query(AppConfig).first()
+    if config is None:
+        # Not configured yet — nothing to enforce; the setup flow covers this.
+        return
+    allowed_ips = config.admin_allowed_ips or ["*.*.*.*"]
+    client_ip = get_client_ip(request)
+    if not _ip_allowed(client_ip, allowed_ips):
+        logger.warning(
+            "Blocked admin request from IP %s: %s %s",
+            client_ip, request.method, request.url.path,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access is not allowed from your IP address.",
+        )
+
+
+router = APIRouter(
+    prefix="/api/admin",
+    tags=["admin"],
+    dependencies=[Depends(require_admin_ip)],
+)
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
@@ -151,6 +200,46 @@ def _validate_yaml(content: bytes) -> dict:
     else:
         data["pin_expiration_minutes"] = 15
 
+    # Validate optional admin_allowed_ips: must be a non-empty list of IPv4
+    # patterns where each octet is '*' or a canonical decimal 0-255 value.
+    # An empty/invalid list would silently degrade the allowlist (empty falls
+    # back to allow-all at runtime), so reject it here instead.
+    if "admin_allowed_ips" in data:
+        ips = data["admin_allowed_ips"]
+        if not isinstance(ips, list) or not ips:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "admin_allowed_ips must be a non-empty list of IPv4 patterns. "
+                    "Example:\n"
+                    "  admin_allowed_ips:\n"
+                    "    - \"192.168.1.*\"\n"
+                    "    - \"10.0.0.5\""
+                ),
+            )
+        for entry in ips:
+            if not isinstance(entry, str):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"admin_allowed_ips entries must be strings. Got: {entry!r}",
+                )
+            octets = entry.strip().split(".")
+            valid = len(octets) == 4 and all(
+                o == "*" or (o.isdigit() and int(o) <= 255 and str(int(o)) == o)
+                for o in octets
+            )
+            if not valid:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"admin_allowed_ips entry {entry!r} is not a valid IPv4 pattern. "
+                        "Each entry must have four dot-separated octets, where each octet "
+                        "is '*' or a decimal number 0-255 without leading zeros. "
+                        "CIDR notation (e.g., 192.168.1.0/24) is not supported."
+                    ),
+                )
+        data["admin_allowed_ips"] = [e.strip() for e in ips]
+
     # Validate optional smtp_config
     if "smtp_config" in data:
         smtp = data["smtp_config"]
@@ -205,6 +294,37 @@ def _validate_yaml(content: bytes) -> dict:
     else:
         # No SMTP config provided — set empty dict as default
         data["smtp_config"] = {}
+
+    # Validate user_auth_mode: "otp" (email PIN) or "password".
+    # Required at initial setup (enforced in setup()); on config updates an
+    # omitted key leaves the currently stored mode unchanged.
+    if "user_auth_mode" in data:
+        raw_mode = data["user_auth_mode"]
+        if not isinstance(raw_mode, str) or raw_mode.strip().lower() not in ("otp", "password"):
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "user_auth_mode must be either \"otp\" (email PIN login) or \"password\" "
+                    "(username/password login). "
+                    f"Got: {raw_mode!r}. Example:\n"
+                    "  user_auth_mode: \"otp\""
+                ),
+            )
+        data["user_auth_mode"] = raw_mode.strip().lower()
+
+        # OTP mode is unusable without a working SMTP config — reject early so
+        # the instance doesn't lock every user out at first login.
+        if data["user_auth_mode"] == "otp":
+            smtp = data.get("smtp_config") or {}
+            if not smtp.get("host") or not smtp.get("username"):
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "user_auth_mode is \"otp\" but smtp_config is missing host/username. "
+                        "PIN emails cannot be sent without a complete SMTP configuration. "
+                        "Either fill in the smtp_config section or set user_auth_mode: \"password\"."
+                    ),
+                )
 
     return data
 
@@ -276,8 +396,14 @@ def _parse_users_csv(content: bytes) -> list[dict]:
 
 @router.get("/status")
 def get_status(db: Session = Depends(get_db)):
-    configured = db.query(AppConfig).first() is not None
-    return {"configured": configured}
+    config = db.query(AppConfig).first()
+    configured = config is not None
+    return {
+        "configured": configured,
+        # Public so the login page can render the admin-selected auth method
+        # before any user authenticates.
+        "user_auth_mode": (config.auth_mode or "otp") if configured else "otp",
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -304,6 +430,19 @@ async def setup(
         yaml_content = await yaml_file.read()
         stage = "validating configuration YAML"
         config_data = _validate_yaml(yaml_content)
+
+        # The administrator must explicitly choose the instance-wide auth mode
+        # at initial setup — there is no silent default for new installations.
+        if "user_auth_mode" not in config_data:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "The configuration file is missing required key(s): 'user_auth_mode'. "
+                    "Choose the login method for all users of this instance:\n"
+                    "  user_auth_mode: \"otp\"       # email PIN login (requires smtp_config)\n"
+                    "  user_auth_mode: \"password\"  # username/password login"
+                ),
+            )
 
         stage = "reading users CSV"
         users_content = await users_file.read()
@@ -356,6 +495,7 @@ async def setup(
         pin_expiration_minutes=config_data.get("pin_expiration_minutes", 15),
         smtp_config=config_data.get("smtp_config", {}),
         admin_allowed_ips=config_data.get("admin_allowed_ips", ["*.*.*.*"]),
+        auth_mode=config_data["user_auth_mode"],
     )
     db.add(app_config)
 
@@ -399,18 +539,8 @@ async def admin_login(
     if config is None:
         raise HTTPException(status_code=503, detail="not_configured")
 
-    # Nginx overwrites X-Real-IP with the address it received from the client.
-    # The backend's socket peer is the Docker network gateway/NAT address.
-    client_ip = (request.headers.get("x-real-ip") or "").strip()
-    if not client_ip:
-        client_ip = request.client.host if request.client else ""
-    allowed_ips = config.admin_allowed_ips or ["*.*.*.*"]
-    if not _ip_allowed(client_ip, allowed_ips):
-        logger.warning("Admin login blocked for IP %s", client_ip)
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Admin login is not allowed from your IP address.",
-        )
+    # IP allowlist enforcement happens in the require_admin_ip router-level
+    # dependency, which runs before this handler for every /api/admin/* route.
 
     if username != config.admin_account or not pwd_context.verify(
         password, config.admin_pass_hash
@@ -501,6 +631,7 @@ def get_config(
         "auto_logout_minutes": config.auto_logout_minutes,
         "pin_expiration_minutes": config.pin_expiration_minutes or 15,
         "smtp_config": config.smtp_config or {},
+        "auth_mode": config.auth_mode or "otp",
         "created_at": config.created_at.isoformat() if config.created_at else None,
         "updated_at": config.updated_at.isoformat() if config.updated_at else None,
     }
@@ -535,6 +666,8 @@ async def update_config_yaml(
         config.smtp_config = config_data["smtp_config"]
     if "admin_allowed_ips" in config_data:
         config.admin_allowed_ips = config_data["admin_allowed_ips"]
+    if "user_auth_mode" in config_data:
+        config.auth_mode = config_data["user_auth_mode"]
 
     db.commit()
 
@@ -547,6 +680,7 @@ async def update_config_yaml(
         "auto_logout_minutes": config.auto_logout_minutes,
         "pin_expiration_minutes": config.pin_expiration_minutes or 15,
         "smtp_config": config.smtp_config or {},
+        "auth_mode": config.auth_mode or "otp",
     }
 
 
@@ -665,7 +799,7 @@ async def upload_file(
     # Persist schema definitions, excluding system columns.
     # Owner, Group, Last Updated, and Record Status are managed by dedicated DB
     # columns; storing them as SchemaDefinitions would cause duplicate grid columns.
-    _SYSTEM_COLS = {"owner", "group", "vetter", "record vetter", "last updated", "record status"}
+    _SYSTEM_COLS = {"owner", "group", "vetter", "last updated", "record status"}
     for s in schema_list:
         if s["field_name"].lower() in _SYSTEM_COLS:
             continue
@@ -685,7 +819,7 @@ async def upload_file(
 
     # Persist data records
     now = datetime.now(timezone.utc)
-    _SYSTEM = {"owner", "group", "vetter", "record vetter", "last updated", "record status", "record id"}
+    _SYSTEM = {"owner", "group", "vetter", "last updated", "record status", "record id"}
     schema_field_names = [
         s["field_name"] for s in schema_list
         if s["field_name"].lower() not in _SYSTEM

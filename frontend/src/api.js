@@ -134,6 +134,21 @@ export async function checkConfigured() {
   return res.data
 }
 
+/**
+ * Instance-wide user auth mode chosen by the administrator:
+ * 'otp' (email PIN) or 'password'. Falls back to 'otp' if the backend
+ * cannot be reached or the value is missing/unrecognised.
+ */
+export async function getAuthMode() {
+  try {
+    const res = await axios.get('/api/admin/status')
+    const mode = res.data?.user_auth_mode
+    return mode === 'password' ? 'password' : 'otp'
+  } catch {
+    return 'otp'
+  }
+}
+
 export async function adminSetup(formData) {
   const res = await axios.post('/api/admin/setup', formData)
   return res.data

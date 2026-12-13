@@ -26,6 +26,19 @@ logger = logging.getLogger("conduvet")
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
+# Instance-wide user auth modes: "otp" (email PIN) or "password".
+VALID_AUTH_MODES = {"otp", "password"}
+
+
+def _get_auth_mode(db: Session) -> str:
+    """Return the instance-wide user auth mode ('otp' or 'password').
+
+    Defaults to 'otp' when unset or unrecognized.
+    """
+    config = db.query(AppConfig).first()
+    mode = (config.auth_mode if config else None) or "otp"
+    return mode if mode in VALID_AUTH_MODES else "otp"
+
 
 # Request/Response models
 class RequestPINRequest(BaseModel):
@@ -52,6 +65,14 @@ async def user_login(
     Uses the configured auth_provider (LocalAuthProvider by default).
     Returns a JWT access token on success.
     """
+    # Enforce the instance-wide auth mode: password login is only permitted
+    # when the administrator selected "password".
+    if _get_auth_mode(db) != "password":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Password login is disabled on this instance. Please use PIN login.",
+        )
+
     user = db.query(AppUser).filter(AppUser.userid == username.upper()).first()
     if user is None:
         raise HTTPException(
@@ -106,6 +127,14 @@ async def request_pin(
     Validates that the user exists, generates a random 5-digit PIN,
     stores it in memory with expiration, and sends it via email.
     """
+    # Enforce the instance-wide auth mode: PIN login is only permitted
+    # when the administrator selected "otp".
+    if _get_auth_mode(db) != "otp":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="PIN (email) login is disabled on this instance. Please use password login.",
+        )
+
     # Lazy import to avoid circular import
     from main import _pin_store, send_email
 
@@ -185,6 +214,14 @@ async def verify_pin(
     Checks that the PIN exists, is not expired, and matches the provided code.
     Deletes the PIN from memory on successful verification.
     """
+    # Enforce the instance-wide auth mode: PIN login is only permitted
+    # when the administrator selected "otp".
+    if _get_auth_mode(db) != "otp":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="PIN (email) login is disabled on this instance. Please use password login.",
+        )
+
     # Lazy import to avoid circular import
     from main import _pin_store
 

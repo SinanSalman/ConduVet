@@ -10,6 +10,7 @@ import {
   setUserRole,
   setUserGroup,
   getAppTitle,
+  getAuthMode,
 } from '../api'
 
 export default function UserLogin() {
@@ -24,8 +25,26 @@ export default function UserLogin() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
   const [resendTimer, setResendTimer] = useState(0)
+  // Instance-wide auth mode chosen by the administrator: 'otp' | 'password'.
+  // null while loading — no form is rendered until the mode is known.
+  const [authMode, setAuthMode] = useState(null)
 
   const title = getAppTitle()
+
+  // Fetch the auth mode configured for this instance
+  useEffect(() => {
+    let cancelled = false
+    getAuthMode().then(mode => {
+      if (!cancelled) setAuthMode(mode)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // Effective step: in password mode the password form is the only step;
+  // in otp mode the flow starts at user-id and moves to pin.
+  const step = authMode === 'password' ? 'password' : authStep
 
   // Resend PIN timer
   useEffect(() => {
@@ -141,9 +160,10 @@ export default function UserLogin() {
             ConduVet{title ? `: ${title}` : ''}
           </h1>
           <p className="text-gray-500 mt-1 text-sm">
-            {authStep === 'user-id' && 'Please sign in to continue'}
-            {authStep === 'pin' && 'Enter your PIN'}
-            {authStep === 'password' && 'Enter your password'}
+            {authMode === null && 'Loading…'}
+            {step === 'user-id' && 'Please sign in to continue'}
+            {step === 'pin' && 'Enter your PIN'}
+            {step === 'password' && 'Enter your password'}
           </p>
         </div>
 
@@ -153,8 +173,12 @@ export default function UserLogin() {
           </div>
         )}
 
-        {/* Step 1: User ID Entry */}
-        {authStep === 'user-id' && (
+        {authMode === null && (
+          <p className="text-center text-gray-400 text-sm py-6">Loading…</p>
+        )}
+
+        {/* Step 1: User ID Entry (PIN login only) */}
+        {authMode === 'otp' && step === 'user-id' && (
           <form onSubmit={handleRequestPIN} className="space-y-4">
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -178,31 +202,11 @@ export default function UserLogin() {
             >
               {loading ? 'Sending PIN…' : 'Login with PIN'}
             </button>
-
-            <div className="relative my-4">
-              <div className="absolute inset-0 flex items-center">
-                <div className="w-full border-t border-gray-300"></div>
-              </div>
-              <div className="relative flex justify-center text-sm">
-                <span className="px-2 bg-white text-gray-500">or</span>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setAuthStep('password')
-                setError(null)
-              }}
-              className="w-full border border-gray-300 hover:bg-gray-50 text-gray-700 font-semibold py-2.5 px-4 rounded-lg transition-colors"
-            >
-              Use Password
-            </button>
           </form>
         )}
 
         {/* Step 2: PIN Entry */}
-        {authStep === 'pin' && (
+        {authMode === 'otp' && step === 'pin' && (
           <form onSubmit={handleVerifyPIN} className="space-y-4">
             <div className="text-center mb-4">
               <p className="text-sm text-gray-600">
@@ -255,8 +259,8 @@ export default function UserLogin() {
           </form>
         )}
 
-        {/* Step 3: Password Login */}
-        {authStep === 'password' && (
+        {/* Password Login — the only step when the instance uses password auth */}
+        {step === 'password' && (
           <form onSubmit={handlePasswordLogin} className="space-y-4">
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -292,18 +296,6 @@ export default function UserLogin() {
               className="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5 px-4 rounded-lg transition-colors disabled:opacity-50"
             >
               {loading ? 'Signing in…' : 'Sign In'}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setAuthStep('user-id')
-                setPassword('')
-                setError(null)
-              }}
-              className="w-full text-gray-600 hover:text-gray-700 font-medium text-sm py-2"
-            >
-              ← Back to User ID
             </button>
           </form>
         )}

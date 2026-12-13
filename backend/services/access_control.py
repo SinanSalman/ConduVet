@@ -22,20 +22,20 @@ def normalize_role(value: str | None) -> str:
 def is_record_vetted(record: DataRecord) -> bool:
     """Check if a record has been vetted (marked as Vetted=true).
 
-    Vetting field can be named: 'Vetted', 'Vetting Status', 'Record Vetting Status' (case-insensitive).
-    Checks record_data for any field matching these names with a truthy value.
+    The vetting field is named 'Vetted' (matched case-insensitively).
+    Checks record_data for a field with that name holding a truthy value.
     """
-    vetting_field_names = {'vetted', 'vetting status', 'record vetting status'}
+    vetting_field_names = {'vetted'}
     record_data = record.record_data or {}
 
-    # Check each possible vetting field name (case-insensitive)
+    # Check the vetting field (case-insensitive)
     for field_name, field_value in record_data.items():
         if field_name.lower() in vetting_field_names:
             # Convert to boolean-like check: true if value is truthy
             if isinstance(field_value, bool):
                 return field_value
             elif isinstance(field_value, str):
-                return field_value.lower() in {'true', 'yes', 'vetted'}
+                return field_value.lower() in {'true', 'yes'}
             elif field_value:
                 return True
     return False

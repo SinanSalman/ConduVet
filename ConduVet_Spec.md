@@ -36,7 +36,14 @@ admin_pass: "admin_password"
 backup_dir: "./backups"        # local directory for rotating backups
 auto_logout_minutes: 30        # optional; default: 30, range: 1-480 (inactivity timeout)
 
-# Admin login IP allowlist. Each entry is an IPv4 pattern where '*' is a wildcard octet.
+# User authentication mode for ALL users (required at setup): "otp" (email PIN)
+# or "password". Exactly one method is offered on the login page and enforced
+# server-side. "otp" requires a complete smtp_config below.
+user_auth_mode: "otp"
+
+# Admin API IP allowlist. Each entry is an IPv4 pattern where '*' is a wildcard octet.
+# Entries are validated at setup: four dot-separated octets, each '*' or 0-255
+# without leading zeros; CIDR notation is not supported.
 # Examples: "192.168.1.*" (single subnet), "10.0.*.*" (wider range), "*.*.*.*" (any IP).
 admin_allowed_ips:             # optional; default: ["*.*.*.*"] (allow any IP)
   - "*.*.*.*"
@@ -45,7 +52,7 @@ admin_allowed_ips:             # optional; default: ["*.*.*.*"] (allow any IP)
 pin_expiration_minutes: 15     # optional; default: 15, range: 1-1440 (in minutes)
 
 # SMTP configuration for PIN email delivery
-smtp_config:                   # optional; required for PIN-based email authentication
+smtp_config:                   # required when user_auth_mode is "otp"; optional otherwise
   host: "smtp.gmail.com"
   port: 587
   username: "email@example.com"
@@ -157,14 +164,15 @@ Shown on first launch or when no config exists. Accepts upload of the YAML confi
 Standard username/password form using credentials from the config file. Issues a JWT with admin scope. Link accessible from top-right of every page.
 
 **IP Allowlist Security**
-- Admin login attempts are checked against the `admin_allowed_ips` list from the configuration file.
-- Each entry in the list is an IPv4 pattern where `*` acts as a wildcard for any octet. Examples:
+- Every `/api/admin/*` API route is checked against the `admin_allowed_ips` list from the configuration file — enforced by a router-level dependency before handlers run, not just at login. A valid admin token is rejected with 403 when used from a non-allowlisted IP. Exempt: `/api/admin/status` (public instance info) and the one-time `/api/admin/setup`.
+- Each entry in the list is an IPv4 pattern where `*` acts as a wildcard for any octet. Entries are validated at setup (four dot-separated octets, each `*` or 0–255 without leading zeros; CIDR notation is not supported). Examples:
   - `"192.168.1.*"` — allows IPs in the 192.168.1.0/24 subnet
   - `"10.0.*.*"` — allows IPs in the 10.0.0.0/16 range
   - `"*.*.*.*"` — allows any IP (default)
+- The client IP is taken from nginx's `X-Real-IP` header (nginx overwrites any client-supplied value; the backend ignores `X-Forwarded-For`). The backend port must never be published directly — keep it reachable only through the frontend's nginx proxy, otherwise the header can be spoofed.
 - IPv4-mapped IPv6 addresses (e.g., `::ffff:10.0.0.1`) are unwrapped to their IPv4 equivalent.
-- If the client IP does not match any pattern, the login is rejected with a 403 Forbidden error.
-- Default: `["*.*.*.*"]` (allows login from any IP). Restrict this in production for added security.
+- If the client IP does not match any pattern, the request is rejected with a 403 Forbidden error.
+- Default: `["*.*.*.*"]` (allows admin access from any IP). Restrict this in production for added security.
 
 ### Admin Dashboard (`/admin`)
 
@@ -225,17 +233,17 @@ All reports are rendered on-screen as a table and downloadable as Excel files.
 
 **Authentication Methods:**
 
-1. **PIN-Based Email Authentication (Primary)**
+The administrator selects **exactly one** method for the whole instance at setup time via `user_auth_mode` in `config.yaml` (`otp` or `password`). The login page renders only the selected method, and the server rejects the other one at the API level (403), so the choice cannot be bypassed. The admin account always uses password authentication regardless of the setting.
+
+1. **PIN-Based Email Authentication (`user_auth_mode: "otp"`)**
    - Users enter their **User ID** on the login page.
    - System generates a random 5-digit PIN and sends it to the email address stored for that user in `users.csv` via configured SMTP.
    - User receives the PIN via email and enters it on the login page to authenticate.
    - PINs expire after `pin_expiration_minutes` (default: 15, configured in `config.yaml`).
-   - Requires SMTP configuration in `config.yaml` under the `smtp_config` section (host, port, username, optional password).
+   - Requires SMTP configuration in `config.yaml` under the `smtp_config` section (host, port, username, optional password); setup rejects `otp` without a usable SMTP config.
 
-2. **Password Authentication (Fallback)**
-   - Available when PIN authentication is not configured or as a fallback.
-   - Users click "Use Password" on the login page to switch to password mode.
-   - Enter **User ID** and **Password**.
+2. **Password Authentication (`user_auth_mode: "password"`)**
+   - Users enter **User ID** and **Password** on the login page.
    - Passwords are stored as bcrypt hashes in the database; plaintext is never persisted.
    - Authenticates against the users CSV data stored in DB.
 
@@ -273,7 +281,7 @@ Displays one button per active data file uploaded by the admin. Button label is 
 
 #### Vetting Workflow & Vetted-Lock
 
-- **Vetted field**: A `Boolean` field named `Vetted` (or legacy names `Vetting Status` / `Record Vetting Status`) represents the vetting approval state.
+- **Vetted field**: A `Boolean` field named `Vetted` represents the vetting approval state.
   - Only vetters can change this field, and only for records in their group.
   - The owner and other users see it as read-only.
 - **Vetted-lock**: When the vetter sets `Vetted = true`, the record is locked for the **owner**. While vetted:

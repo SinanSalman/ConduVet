@@ -38,7 +38,7 @@ export default function AdminSetup() {
       setError(
         typeof detail === 'string'
           ? detail
-          : 'Setup failed. Check that your YAML file has the required keys (title, admin_account, admin_pass) and that your CSV has userid, name, and password columns.'
+          : 'Setup failed. Check that your YAML file has the required keys (title, admin_account, admin_pass, user_auth_mode) and that your CSV has userid, name, and password columns.'
       )
     } finally {
       setLoading(false)

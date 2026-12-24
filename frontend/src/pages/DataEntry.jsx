@@ -21,11 +21,11 @@ import {
   unlockRecord,
   getFileLocks,
   deleteRecord,
-  getEditedFields,
-  getAdminEditedFields,
 } from '../api'
 import { parseDataType, validateCell, formatDate, formatDateTime, formatDateByFormat, renderUrlsAsLinks, normalizeDateString, toBoolean } from '../utils/schemaHelpers.jsx'
 import ContextPanel from '../components/ContextPanel'
+import useEditHistory from '../hooks/useEditHistory'
+import { snapshotView, writeViewXlsx, exportFilename } from '../utils/viewExport'
 import GridStatusBar from '../components/GridStatusBar'
 
 ModuleRegistry.registerModules([ClientSideRowModelModule])
@@ -343,6 +343,9 @@ function buildColumnDefs(
   cols.push({
     field: 'record_status',
     headerName: 'Record Status',
+    cellClassRules: {
+      'cell-edited': params => isCellEdited?.(params.data?.id, 'Record Status'),
+    },
     editable: params => {
       // Admin can always edit
       if (isAdmin) return true
@@ -452,6 +455,11 @@ function buildColumnDefs(
 
 export default function DataEntry({ isAdmin = false }) {
   const { fileId } = useParams()
+  const scope = isAdmin ? 'admin' : JSON.stringify([getUserId(), getUserRole(), getUserGroup()])
+  return <DataGrid key={JSON.stringify([fileId, scope])} fileId={fileId} isAdmin={isAdmin} />
+}
+
+function DataGrid({ fileId, isAdmin }) {
   const navigate = useNavigate()
 
   // Current user's uppercase userid — used to enforce per-row edit restrictions.
@@ -474,6 +482,74 @@ export default function DataEntry({ isAdmin = false }) {
   const dirtyIds = useRef(new Set())
   const gridRef = useRef(null)
 
+  const [focusedCell, setFocusedCell] = useState(null)
+  const history = useEditHistory(gridRef, fileId, isAdmin)
+  const { showEdits, editedOnly, isCellEdited, revealNewRecord, refresh } = history
+  const [exporting, setExporting] = useState(false)
+  const [exportError, setExportError] = useState('')
+  const historyBusy = history.loading || ((showEdits || editedOnly) && !!history.failure)
+
+  async function handleExport() {
+    const api = gridRef.current?.api
+    if (!api || exporting || historyBusy) return
+    setExportError('')
+    try {
+      api.stopEditing()
+      if (api.getDisplayedRowCount() === 0) return
+      const hasVisibleDrafts = Array.from(dirtyIds.current).some(id =>
+        api.getRowNode(String(id))?.rowIndex != null)
+      if (hasVisibleDrafts && !window.confirm(
+        'The export will include visible unsaved changes. Download without submitting them?'
+      )) return
+      setExporting(true)
+      const snapshot = snapshotView(api, history.index, showEdits)
+      const bytes = await writeViewXlsx(snapshot)
+      if (api.isDestroyed()) return
+      const link = document.createElement('a')
+      link.download = exportFilename(displayName || `File ${fileId}`)
+      link.href = URL.createObjectURL(new Blob([bytes], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      }))
+      try {
+        link.click()
+      } finally {
+        setTimeout(() => URL.revokeObjectURL(link.href), 30000)
+      }
+    } catch (err) {
+      setExportError(err instanceof RangeError ? err.message : 'Excel export failed. Please try again.')
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  const [newRecordIds, setNewRecordIds] = useState(new Set())
+  const pendingNewId = useRef(null)
+  const addToGrid = useCallback(record => {
+    revealNewRecord()
+    pendingNewId.current = String(record.id)
+    dirtyIds.current.add(record.id)
+    setNewRecordIds(prev => new Set([...prev, record.id]))
+    setRowData(prev => [...prev, record])
+  }, [revealNewRecord])
+
+  const focusNewRecord = useCallback(({ api }) => {
+    if (pendingNewId.current == null) return
+    const node = api.getRowNode(pendingNewId.current)
+    if (!node) return
+    pendingNewId.current = null
+    if (node.rowIndex == null) {
+      setAddRecordError('Record added. Clear column filters to see it.')
+      return
+    }
+    api.ensureNodeVisible(node, 'bottom')
+    const column = api.getAllDisplayedColumns().find(col =>
+      col.getColDef().field?.startsWith('data.') && col.isCellEditable(node))
+    if (column) {
+      api.setFocusedCell(node.rowIndex, column)
+      api.startEditingCell({ rowIndex: node.rowIndex, colKey: column })
+    }
+  }, [])
+
   // Status-bar stat: rows currently displayed after column filtering.
   // The total comes straight from rowData at render time; only the
   // filter-aware displayed count needs the grid API.
@@ -483,6 +559,7 @@ export default function DataEntry({ isAdmin = false }) {
     const api = gridRef.current?.api
     if (!api) return
     setDisplayedRowCount(api.getDisplayedRowCount())
+    setFocusedCell(prev => prev && api.getRowNode(String(prev.recordId))?.rowIndex == null ? null : prev)
   }, [])
 
   // Sync the displayed count when row data changes — covers the initial load
@@ -492,65 +569,8 @@ export default function DataEntry({ isAdmin = false }) {
     updateGridStats()
   }, [rowData, updateGridStats])
 
-  // ── Show Edits toggle (composited corner-triangle marker) ─────────────
-  // The toggle flag and edited-cells map live in refs so the cellClassRules
-  // closures read them without rebuilding column defs; toggling calls
-  // refreshCells({ force: true }) to re-evaluate classes in place.
-  const [showEdits, setShowEdits] = useState(false)
-  const [editsLoading, setEditsLoading] = useState(false)
-  const showEditsRef = useRef(false)
-  const editedCellsRef = useRef(null) // Set of "recordId|fieldName" | null (not yet fetched)
-
-  const isCellEdited = useCallback((recordId, fieldName) => {
-    if (!showEditsRef.current || recordId == null) return false
-    return editedCellsRef.current?.has(`${recordId}|${fieldName}`) ?? false
-  }, [])
-
-  const refreshCellClasses = useCallback(() => {
-    gridRef.current?.api?.refreshCells({ force: true })
-  }, [])
-
-  const fetchEditedFields = useCallback(async () => {
-    try {
-      const rows = await (isAdmin ? getAdminEditedFields : getEditedFields)(fileId)
-      editedCellsRef.current = new Set(rows.map(([rid, fname]) => `${rid}|${fname}`))
-      refreshCellClasses()
-    } catch (err) {
-      console.error('Failed to load edited-fields map:', err)
-    }
-  }, [fileId, isAdmin, refreshCellClasses])
-
-  const handleToggleShowEdits = useCallback(async () => {
-    if (showEdits) {
-      showEditsRef.current = false
-      setShowEdits(false)
-      refreshCellClasses()
-      return
-    }
-    setEditsLoading(true)
-    if (editedCellsRef.current === null) {
-      await fetchEditedFields()
-    }
-    showEditsRef.current = true
-    setShowEdits(true)
-    setEditsLoading(false)
-    refreshCellClasses()
-  }, [showEdits, fetchEditedFields, refreshCellClasses])
-
-  // Re-fetch the edited map after a successful submit so freshly submitted
-  // changes gain their markers immediately (no-op while the toggle is OFF).
-  const refreshEditedMarkers = useCallback(() => {
-    if (showEditsRef.current) fetchEditedFields()
-  }, [fetchEditedFields])
-
-  // Focused cell state for context panel
-  const [focusedCell, setFocusedCell] = useState(null)
-
   // Record lock status — maps record ID to lock info
   const [recordLocks, setRecordLocks] = useState({})
-
-  // Track newly created records — owners can edit protected fields on new records
-  const [newRecordIds, setNewRecordIds] = useState(new Set())
 
   // Unsaved changes warning dialog
   const [showUnsavedWarning, setShowUnsavedWarning] = useState(false)
@@ -599,7 +619,9 @@ export default function DataEntry({ isAdmin = false }) {
   const handleCopyRecord = useCallback(async (sourceRecord) => {
     setAddRecordError(null)
     try {
-      const newRecord = await addNewRecord(fileId)
+      const newRecord = isAdmin
+        ? await createAdminRecord(fileId, 'ADMIN', 'ALL', {})
+        : await addNewRecord(fileId)
       
       // Copy all user-defined data fields from the source record
       const copiedData = { ...sourceRecord.data }
@@ -622,33 +644,7 @@ export default function DataEntry({ isAdmin = false }) {
       }
       newRecord.record_status = 'New'
 
-      setRowData(prev => [...prev, newRecord])
-      dirtyIds.current.add(newRecord.id)
-      // Track this as a new record so protected fields can be edited
-      setNewRecordIds(prev => new Set([...prev, newRecord.id]))
-
-      // Scroll to bottom, focus the new record, and start editing
-      setTimeout(() => {
-        if (gridRef.current?.api) {
-          const displayedRowCount = gridRef.current.api.getDisplayedRowCount()
-          const lastRowIndex = displayedRowCount - 1
-          
-          if (lastRowIndex >= 0) {
-            const cols = gridRef.current.api.getColumnDefs()
-            const firstCol = cols.find(col => col.editable && col.field?.startsWith('data.'))
-            const firstColId = firstCol ? firstCol.field : null
-
-            gridRef.current.api.ensureIndexVisible(lastRowIndex, 'bottom')
-            if (firstColId) {
-              gridRef.current.api.setFocusedCell(lastRowIndex, firstColId)
-              gridRef.current.api.startEditingCell({
-                rowIndex: lastRowIndex,
-                colKey: firstColId,
-              })
-            }
-          }
-        }
-      }, 100)
+      addToGrid(newRecord)
     } catch (err) {
       const detail = err.response?.data?.detail
       setAddRecordError(
@@ -657,7 +653,7 @@ export default function DataEntry({ isAdmin = false }) {
           : 'Could not copy record. Please try again or reload the page.'
       )
     }
-  }, [fileId, schema])
+  }, [fileId, isAdmin, schema, addToGrid])
 
   // Check if there are unsaved changes
   const hasUnsavedChanges = () => dirtyIds.current.size > 0
@@ -770,6 +766,7 @@ export default function DataEntry({ isAdmin = false }) {
       try {
         const freshRecords = await (isAdmin ? getAdminRecords(fileId) : getUserRecords(fileId))
 
+        refresh()
         setRowData(prev => {
           // Update only unlocked and non-dirty records with fresh data
           // This preserves user's local changes while showing updates from others
@@ -808,7 +805,7 @@ export default function DataEntry({ isAdmin = false }) {
     }, 10000) // Refresh every 10 seconds
 
     return () => clearInterval(refreshInterval)
-  }, [fileId, isAdmin])
+  }, [fileId, isAdmin, refresh])
 
 
   // Mark a row dirty when edited
@@ -882,33 +879,7 @@ export default function DataEntry({ isAdmin = false }) {
           parsed.type === 'boolean' ? false : 'Unvetted'
       }
 
-      setRowData(prev => [...prev, newRecord])
-      dirtyIds.current.add(newRecord.id)
-      // Track this as a new record so protected fields can be edited
-      setNewRecordIds(prev => new Set([...prev, newRecord.id]))
-
-      // Scroll to bottom, focus the new record, and start editing
-      setTimeout(() => {
-        if (gridRef.current?.api) {
-          const displayedRowCount = gridRef.current.api.getDisplayedRowCount()
-          const lastRowIndex = displayedRowCount - 1
-          
-          if (lastRowIndex >= 0) {
-            const cols = gridRef.current.api.getColumnDefs()
-            const firstCol = cols.find(col => col.editable && col.field?.startsWith('data.'))
-            const firstColId = firstCol ? firstCol.field : null
-
-            gridRef.current.api.ensureIndexVisible(lastRowIndex, 'bottom')
-            if (firstColId) {
-              gridRef.current.api.setFocusedCell(lastRowIndex, firstColId)
-              gridRef.current.api.startEditingCell({
-                rowIndex: lastRowIndex,
-                colKey: firstColId,
-              })
-            }
-          }
-        }
-      }, 100)
+      addToGrid(newRecord)
     } catch (err) {
       const detail = err.response?.data?.detail
       setAddRecordError(
@@ -967,7 +938,7 @@ export default function DataEntry({ isAdmin = false }) {
       if (isAdmin) {
         await updateAdminRecords(fileId, payload)
         setSubmitMsg({ type: 'success', text: 'Records saved successfully.' })
-        refreshEditedMarkers()
+        refresh(true)
         dirtyIds.current.clear()
         setNewRecordIds(new Set())  // Clear new record tracking after submit
         // Unlock records for admin
@@ -984,7 +955,7 @@ export default function DataEntry({ isAdmin = false }) {
           type: 'success',
           text: `Submitted successfully — ${result.saved ?? toSend.length} record(s) saved.`,
         })
-        refreshEditedMarkers()
+        refresh(true)
         dirtyIds.current.clear()
         setNewRecordIds(new Set())  // Clear new record tracking after submit
         // Unlock records for user
@@ -1062,7 +1033,7 @@ export default function DataEntry({ isAdmin = false }) {
   return (
     <div className="flex flex-col h-full">
       {/* Toolbar */}
-      <div className="flex items-center justify-between px-4 py-2 bg-white border-b border-gray-200 shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-white border-b border-gray-200 shrink-0">
         <div className="flex items-center gap-3">
           <button
             onClick={() => handleNavigateWithWarning(isAdmin ? '/admin/dashboard' : '/dashboard')}
@@ -1075,25 +1046,34 @@ export default function DataEntry({ isAdmin = false }) {
             {displayName || `File ${fileId}`}
           </h2>
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={handleToggleShowEdits}
-            disabled={editsLoading}
-            aria-pressed={showEdits}
-            title="Mark cells that have edits in the history with a yellow corner triangle"
-            className={
-              showEdits
-                ? 'text-sm bg-yellow-400 hover:bg-yellow-500 text-gray-900 px-3 py-1.5 rounded-lg transition-colors disabled:opacity-50'
-                : 'text-sm bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded-lg transition-colors disabled:opacity-50'
-            }
-          >
-            {editsLoading ? 'Show Edits…' : 'Show Edits'}
-          </button>
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={handleAddRecord}
-            className="text-sm bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded-lg transition-colors"
+            className="text-sm bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded-lg"
           >
             + Add Record
+          </button>
+          {[
+            ['showEdits', 'Show Edits', 'Mark cells with saved edits in the grid and Excel'],
+            ['editedOnly', 'Edited Only', 'Show only records with saved field changes'],
+          ].map(([key, label, title]) => (
+            <button key={key} title={title} aria-pressed={history[key]}
+              disabled={!history[key] && (history.loading || !!history.failure)}
+              onClick={() => history.toggle(key)}
+              className={`text-sm px-3 py-1.5 rounded-lg transition-colors disabled:opacity-50 ${
+                history[key] ? 'bg-yellow-400 hover:bg-yellow-500 text-gray-900'
+                  : 'bg-gray-100 hover:bg-gray-200 text-gray-700'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+          <button
+            onClick={handleExport}
+            disabled={exporting || submitting || historyBusy || !displayedRowCount}
+            className="text-sm bg-emerald-700 hover:bg-emerald-800 text-white px-3 py-1.5 rounded-lg disabled:opacity-50"
+          >
+            {exporting ? 'Exporting…' : 'Export to Excel'}
           </button>
           <button
             onClick={handleSubmit}
@@ -1104,6 +1084,21 @@ export default function DataEntry({ isAdmin = false }) {
           </button>
         </div>
       </div>
+      {history.loading && !showEdits && !editedOnly && (
+        <div role="status" className="px-4 py-2 text-sm">Loading edit history…</div>
+      )}
+      {history.failure && (
+        <div role="alert" className="bg-amber-50 text-amber-900 px-4 py-2 text-sm">
+          Could not load edit history. Markers and filtered results may be out of date.{' '}
+          <button className="underline" disabled={history.loading} onClick={history.retry}>Retry</button>
+        </div>
+      )}
+      {exportError && <div role="alert" className="px-4 py-2 text-red-700 text-sm">{exportError}</div>}
+      {editedOnly && !displayedRowCount && !history.failure && (
+        <div role="status" className="px-4 py-2 text-sm">
+          No edited records match. <button className="underline" onClick={() => history.toggle('editedOnly')}>Turn off Edited Only</button>
+        </div>
+      )}
 
       {/* Add-record error */}
       {addRecordError && (
@@ -1147,6 +1142,9 @@ export default function DataEntry({ isAdmin = false }) {
           onCellValueChanged={onCellValueChanged}
           onCellFocused={onCellFocused}
           onCellEditingStarted={onCellEditingStarted}
+          isExternalFilterPresent={history.isExternalFilterPresent}
+          doesExternalFilterPass={history.doesExternalFilterPass}
+          onRowDataUpdated={focusNewRecord}
           onFilterChanged={updateGridStats}
           onModelUpdated={updateGridStats}
           style={{ height: '100%', width: '100%' }}

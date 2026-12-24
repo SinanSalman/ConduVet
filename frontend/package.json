@@ -3,15 +3,17 @@
   "version": "1.0.0",
   "scripts": {
     "dev": "vite",
+    "test": "node --test tests/*.test.js",
     "build": "vite build",
     "preview": "vite preview"
   },
   "dependencies": {
-    "@ag-grid-community/react": "^32.0.0",
-    "@ag-grid-community/core": "^32.0.0",
     "@ag-grid-community/client-side-row-model": "^32.0.0",
+    "@ag-grid-community/core": "^32.0.0",
+    "@ag-grid-community/react": "^32.0.0",
     "ag-grid-community": "^32.0.0",
     "axios": "^1.7.0",
+    "exceljs": "4.4.0",
     "react": "^18.3.0",
     "react-dom": "^18.3.0",
     "react-markdown": "^9.0.0",

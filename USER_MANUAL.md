@@ -75,15 +75,17 @@ The data entry interface is divided into four main sections:
 
 1. **Top Header Bar** — Shows dataset name, back button, and action buttons
 2. **Data Grid** — The main table showing records
-3. **Status Bar** — Thin strip below the grid showing the total record count, or how many records are displayed when column filters are active (e.g., "24 of 57 rows")
+3. **Status Bar** — Thin strip below the grid showing the total record count, or how many records are displayed when Edited Only or column filters are active (e.g., "24 of 57 rows")
 4. **Context Panel** — Lower section showing field help and edit history
 
 ### Header Bar
 
 - **Dataset Name**: Shows the name of the dataset you're working with
 - **Back Button**: Returns to the dashboard
-- **Show Edits Button**: Toggles yellow corner-triangle markers on cells that have edit history
-- **+ Add Record Button**: Creates a new empty record
+- **+ Add Record** creates a new empty record.
+- **Show Edits** marks cells with saved changes.
+- **Edited Only** filters the grid to records with saved changes.
+- **Export to Excel** downloads the current view as an Excel workbook.
 - **Submit Button**: Saves all changes to the database
 
 ### Data Grid
@@ -91,6 +93,12 @@ The data entry interface is divided into four main sections:
 The data grid displays your records as rows and fields as columns.
 
 **Show Edits toggle:** the **Show Edits** button in the header bar marks every cell that has been changed at least once (according to the audit history) with a small **filled yellow triangle** in its top-right corner. It is a pure overlay: validation-error red, locked-record grey, and protected-field amber keep their normal appearance — marked cells simply gain the triangle. Toggling the button off removes all markers. Note that a triangle means "this field has edit history", even if the value was later changed back to its original.
+
+**Edited Only** works independently of Show Edits. It keeps records with at least one saved field or Record Status change, including changes later reversed. Creating a record alone does not count. Existing column filters still apply. Turn Edited Only off to see the other matching records. Adding or duplicating a record turns it off automatically so you can work on the new row. Submitting still saves changes to rows hidden by filters.
+
+**Export to Excel** downloads all matching rows in grid order, including rows outside the screen. The workbook contains one Data sheet with visible data columns, without action buttons or edit history. Turn on Show Edits before downloading to give edited cells a yellow background and red text. Turn it off to export without highlighting.
+
+If you have unsaved changes in the view, confirm whether to include them in the download. Exporting does not submit your work. Only saved history determines highlighting. If the grid has no matching rows, clear filters before exporting.
 
 **Navigation:**
 - **Tab Key**: Move to the next cell

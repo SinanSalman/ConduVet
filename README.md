@@ -580,6 +580,6 @@ The **admin account always logs in with a password** (IP-restricted via `admin_a
 
 ## License & Copyright
 
-(c) 2026 Sinan Salman, Ph.D.
+(c) 2026-2027 Sinan Salman, Ph.D.
 
 ConduVet is released under the GPLv3 license, which is available at [GNU](https://www.gnu.org/licenses/gpl-3.0.html).

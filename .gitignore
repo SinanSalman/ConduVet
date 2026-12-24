@@ -17,6 +17,7 @@ _Data_Collection/
 docker-compose_tunnel.yml
 docker-compose_no_tunnel.yml
 docker-compose_samer.yml
+.env
 server.crt
 server.key
 nginx_samer.conf

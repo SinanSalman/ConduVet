@@ -10,7 +10,7 @@ import UserLogin from './pages/UserLogin'
 import UserDashboard from './pages/UserDashboard'
 import DataEntry from './pages/DataEntry'
 
-const APP_VERSION = '0.3'
+const APP_VERSION = '0.4'
 const GITHUB_URL  = 'https://github.com/SinanSalman/ConduVet'
 
 // ── Route guards ──────────────────────────────────────────────────────────────

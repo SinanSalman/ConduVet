@@ -1,6 +1,6 @@
-# ConduVet
+# ConduVet v0.4
 
-A web application for vetting crowd-sourced tabular data. Admins upload Excel workbooks that carry both the data and its schema; users log in, fill in or correct their assigned records, and submit. Every change is audited, backups run automatically, and the data can be downloaded at any time as a clean Excel file.
+ConduVet lets teams review and correct tabular data. Administrators upload an Excel workbook with records and a schema. Users and vetters can [review saved edits and export their current view](#reviewing-edits-and-exporting-to-excel). Administrators can also download a complete workbook for migration or restore.
 
 ---
 
@@ -40,7 +40,7 @@ A web application for vetting crowd-sourced tabular data. Admins upload Excel wo
 | Database | PostgreSQL 15, SQLAlchemy 2.x |
 | Auth | JWT (OAuth2 password flow) |
 | Background jobs | APScheduler 3.10 |
-| Excel I/O | openpyxl 3.1 |
+| Excel I/O | openpyxl 3.1 for server workbooks and ExcelJS 4.4 for grid exports |
 | Frontend | React 18, Vite 5 |
 | Data grid | AG Grid Community 32 |
 | Styling | Tailwind CSS 3 |
@@ -91,8 +91,11 @@ ConduVet/
 │   │   │   ├── GridStatusBar.jsx # Row-count status bar (total / filtered)
 │   │   │   └── ReportViewer.jsx
 │   │   ├── hooks/
+│   │   │   ├── useEditHistory.js     # Shared markers and record filter
 │   │   │   └── useSessionTimeout.js  # Inactivity-based auto-logout
 │   │   └── utils/
+│   │       ├── editHistory.js    # Saved field index
+│   │       ├── viewExport.js     # Current view to Excel
 │   │       └── schemaHelpers.jsx # Client-side type parsing, validation, boolean coercion
 │   ├── Dockerfile
 │   ├── nginx.conf
@@ -173,6 +176,10 @@ cd frontend
 npm install
 npm run dev
 ```
+
+From `frontend/`, run `npm test` to check edit filtering and Excel output, then `npm run build` to verify the production bundle. ExcelJS loads on demand when a workbook is generated.
+
+To check browser headers against a running production-style frontend, run `BASE_URL=http://localhost python3 tests/security_headers.py` from the repository root. Substitute the frontend origin if needed.
 
 The dev server will be at `http://localhost:5173` and proxies all `/api` requests to the backend on port 8000.
 
@@ -377,7 +384,7 @@ If present, this sheet is imported as the initial edit history for the dataset. 
 | `Changed By` | User ID |
 | `Changed At` | Timestamp |
 
-This sheet is always included in downloads and backups, making workbooks fully portable.
+The **Files → Download** workbook and automatic backups include this sheet. A grid export contains only the **Data** sheet.
 
 ---
 
@@ -399,7 +406,7 @@ Access the admin interface at `/admin/login` (link in the top-right corner of ev
 
 | Action | Effect |
 |---|---|
-| **View / Edit** | Opens the AG Grid for that file. Admins see all records (not filtered by owner) with the Owner and Vetter columns editable. Admins can delete any individual record by clicking the trash icon (🗑️) in the rightmost column of each row. Deletions are confirmed and recorded in the audit trail. |
+| **View / Edit** | Opens the AG Grid for that file. Admins see all records (not filtered by owner) with the Owner and Group columns editable. Admins can delete any individual record by clicking the trash icon (🗑️) in the rightmost column of each row. Deletions are confirmed and recorded in the audit trail. |
 | **Download** | Downloads the current state as an Excel workbook (Data + Schema + Edit History sheets). |
 | **Remove** | Soft-deletes the file (data is retained in the database). |
 
@@ -453,6 +460,16 @@ The **context panel** at the bottom shows:
 - **Left** — field description (Markdown) and a sample value.
 - **Right** — the edit history for that field: who changed it, when, and the old → new value. Also shows lock status if the record is locked.
 
+### Reviewing edits and exporting to Excel
+
+Users, vetters and admins share the same grid controls. The action row starts with **+ Add Record**, followed by **Show Edits**, **Edited Only**, **Export to Excel** and **Submit** (**Save All** for admins).
+
+- **Edited Only** limits the grid to records with saved field or Record Status changes. It combines with column filters. A new row alone does not qualify.
+- **Show Edits** marks changed cells with yellow corner triangles, including changes later reversed. It works independently of the row filter.
+- **Export to Excel** downloads all matching rows in grid order, including those outside the viewport. The single Data sheet contains visible data columns. With Show Edits on, edited cells have yellow fill and red text. The workbook omits edit history and action buttons.
+
+Confirm the prompt to include visible unsaved changes, or cancel the download. Exporting does not submit edits. For a re-uploadable workbook with Schema and Edit History, use **Files → Download** as an administrator.
+
 ### Vetting & Vetted-Lock
 
 - The **Vetted** checkbox (on records in your group) lets you mark a record as approved.
@@ -500,6 +517,10 @@ Set these in `docker-compose.yml` (under `backend.environment`) or as shell envi
 
 ## Authentication & Security
 
+### Browser policies
+
+The production frontend image uses `frontend/nginx.conf`. Nginx sends an enforced Content-Security-Policy with same-origin scripts and API connections. Permissions-Policy disables camera, microphone and geolocation. Both headers apply to error responses too. The Vite development server does not use this Nginx configuration.
+
 ### Login Methods
 
 ConduVet supports two authentication methods. The administrator selects **exactly one** for the whole instance at setup time via `user_auth_mode` in `config.yaml` (`otp` or `password`). The login page offers only the selected method, and the server rejects the other one at the API level, so the choice cannot be bypassed.
@@ -519,8 +540,9 @@ The **admin account always logs in with a password** (IP-restricted via `admin_a
 
 ### General Security
 
-- All routes except `/admin/setup`, `/admin/login`, and `/api/auth/*` require a valid JWT.
-- **Admin IP allowlist**: when `admin_allowed_ips` is configured, every `/api/admin/*` API route (not just login) rejects requests from non-allowed source IPs — a stolen admin token is useless from a blocked IP. The source IP comes from nginx's `X-Real-IP`, so never publish the backend port directly; keep it reachable only through the frontend's nginx proxy.
+- The grid and edit-history APIs require the appropriate user or admin token. The configuration status endpoint is public.
+- **Admin IP allowlist** applies to admin routes including login, with exceptions for `/api/admin/status` and `/api/admin/setup`. Keep the backend behind the frontend proxy so the application receives the expected client IP.
+
 - User and admin tokens expire after **8 hours**.
 - The authentication logic is behind a pluggable `AuthProvider` interface (`backend/auth/ldap_stub.py`). The default implementation checks bcrypt hashes against the database. To switch to LDAP or SAML, implement the provider interface — no other code needs to change.
 - **Rate limiting** is applied to login endpoints via slowapi to prevent brute-force attacks.

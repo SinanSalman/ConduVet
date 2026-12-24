@@ -1,4 +1,4 @@
-# ConduVet User Manual
+# ConduVet v0.4 User Manual
 
 Welcome to ConduVet! This manual will guide you through all the features of the application and help you work effectively with your datasets.
 
@@ -9,6 +9,8 @@ Welcome to ConduVet! This manual will guide you through all the features of the 
 1. [Getting Started](#getting-started)
 2. [Login & Dashboard](#login--dashboard)
 3. [Data Entry Interface](#data-entry-interface)
+   - [Review saved edits](#review-saved-edits)
+   - [Export to Excel](#export-to-excel)
 4. [Editing Records](#editing-records)
 5. [Vetting Workflow](#vetting-workflow)
 6. [Record Status](#record-status)
@@ -86,19 +88,36 @@ The data entry interface is divided into four main sections:
 - **Show Edits** marks cells with saved changes.
 - **Edited Only** filters the grid to records with saved changes.
 - **Export to Excel** downloads the current view as an Excel workbook.
-- **Submit Button**: Saves all changes to the database
+- **Submit** saves your changes. Admins use **Save All**.
+
+### Review saved edits
+
+Turn on **Edited Only** to find records with a saved field or Record Status change. Existing column filters still apply. Check the count below the grid to see how many records match. A record still qualifies if someone restored the original value. Creating a row alone does not count.
+
+Turn on **Show Edits** to mark changed cells with a yellow triangle in the top-right corner. Select a marked data field to see its saved history in the context panel. Turning off the triangles leaves your filters in place.
+
+Adding or duplicating a record switches off **Edited Only**. Clear any remaining column filters if the new row is hidden. When you submit, ConduVet also saves your changes in hidden rows.
+
+### Export to Excel
+
+1. Filter and sort the grid. Check the row count below it. All matching rows will be included, even those you need to scroll to see.
+2. Choose the two toggles for your download.
+
+   | What you want | Edited Only | Show Edits |
+   |---|---|---|
+   | All matching records, plain values | Off | Off |
+   | All matching records, edited cells highlighted | Off | On |
+   | Only edited records, plain values | On | Off |
+   | Only edited records, edited cells highlighted | On | On |
+
+3. Select **Export to Excel**. If visible rows have unsaved changes, confirm to include them or cancel to review them first. Exporting does not submit your work.
+4. Open the dated `.xlsx` file. The **Data** sheet follows the grid’s column order and omits hidden fields, action buttons and edit history. With **Show Edits** on, cells with saved changes have a **yellow background and red text**. A new unsaved edit alone does not trigger highlighting.
+
+For example, if the grid shows **3 of 6 rows**, the workbook contains three records. To download all six, turn off **Edited Only** and clear column filters. To keep all six and see which cells changed, leave **Show Edits** on.
+
+If the export button is unavailable, check that at least one row matches and wait for saving or loading to finish. If the history lookup fails, select **Retry**. Administrators who need a workbook for re-upload should use **Files → Download** to include Schema and Edit History.
 
 ### Data Grid
-
-The data grid displays your records as rows and fields as columns.
-
-**Show Edits toggle:** the **Show Edits** button in the header bar marks every cell that has been changed at least once (according to the audit history) with a small **filled yellow triangle** in its top-right corner. It is a pure overlay: validation-error red, locked-record grey, and protected-field amber keep their normal appearance — marked cells simply gain the triangle. Toggling the button off removes all markers. Note that a triangle means "this field has edit history", even if the value was later changed back to its original.
-
-**Edited Only** works independently of Show Edits. It keeps records with at least one saved field or Record Status change, including changes later reversed. Creating a record alone does not count. Existing column filters still apply. Turn Edited Only off to see the other matching records. Adding or duplicating a record turns it off automatically so you can work on the new row. Submitting still saves changes to rows hidden by filters.
-
-**Export to Excel** downloads all matching rows in grid order, including rows outside the screen. The workbook contains one Data sheet with visible data columns, without action buttons or edit history. Turn on Show Edits before downloading to give edited cells a yellow background and red text. Turn it off to export without highlighting.
-
-If you have unsaved changes in the view, confirm whether to include them in the download. Exporting does not submit your work. Only saved history determines highlighting. If the grid has no matching rows, clear filters before exporting.
 
 **Navigation:**
 - **Tab Key**: Move to the next cell
@@ -118,7 +137,7 @@ If you have unsaved changes in the view, confirm whether to include them in the 
 ### Understanding Cell Colors
 
 - **White background**: Normal, editable cell
-- **Light blue background**: Cell has been changed and is pending submit
+- **Light blue background** indicates the selected cell or row. A yellow corner triangle indicates saved edit history.
 - **Light red background**: Cell contains a validation error
 - **Gray background**: Cell cannot be edited (locked, vetted-locked, or permission restriction)
 
@@ -165,7 +184,7 @@ The context panel is split into two columns:
 
 1. Click on any editable cell and start typing (or click a checkbox to toggle it)
 2. Press **Tab** or **Enter** to move to the next cell
-3. Changed cells have a blue tint to indicate pending changes
+3. Use **Submit** to save the edit. The history markers reflect saved changes only.
 
 **You can only edit records where:**
 - You are the **owner** of the record (you created it), OR
@@ -384,8 +403,8 @@ Date and datetime fields expect a specific format. The format is shown in the fi
 ### Before You Submit
 
 1. Check for any **red-highlighted cells** — these must be fixed before submitting
-2. Review changed cells (blue tint) to confirm your edits
-3. Check the **edit history** in the context panel to verify what changed
+2. Clear filters to check for any hidden drafts or validation errors.
+3. Compare your entries with earlier saved values in the context panel.
 
 ### Submitting
 
@@ -450,7 +469,7 @@ The timer resets whenever you:
 2. **Check the context panel** — The field description and sample data guide you on what to enter
 3. **Read error messages** — They explain exactly what is wrong and how to fix it
 4. **Respect locks** — If another user has a record locked, wait for them to submit or time out
-5. **Check edit history** — Before submitting, review what you changed in the right column of the context panel
+5. **Check saved history** — Select a data field to compare your draft with earlier saved values.
 6. **Use the duplicate feature** — Click the duplicate icon (🔄) on any row to quickly create a new record with the same data. This is faster than manually re-entering similar information across multiple records.
 7. **Copy and paste data** — Use Cmd+C / Ctrl+C to copy a cell value and Cmd+V / Ctrl+V to paste it into another cell. Useful for filling multiple cells with the same or similar values.
 

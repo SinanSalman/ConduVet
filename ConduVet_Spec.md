@@ -1,4 +1,4 @@
-# ConduVet — Technical Specification
+# ConduVet v0.4 — Technical Specification
 
 ## Overview
 
@@ -19,7 +19,7 @@ The app name is always rendered as **Instance Title**, where the title comes fro
 | Data Grid | AG Grid Community Edition |
 | Styling | Tailwind CSS |
 | Background tasks | APScheduler (for periodic backups) |
-| Excel I/O | openpyxl |
+| Excel I/O | openpyxl for backend workbooks, ExcelJS 4.4.0 for browser exports |
 | Markdown rendering | react-markdown |
 | Containerization | Docker + Docker Compose (for self-hosted university deployment) |
 
@@ -149,7 +149,7 @@ If present, this sheet is imported as the initial edit history for the dataset. 
 | `Changed By` | User ID of who made the change |
 | `Changed At` | Timestamp of the change |
 
-If the sheet is absent, no prior edit history is assumed. This sheet is always included in downloads and backups, making workbooks fully portable across ConduVet instances.
+If the sheet is absent, no prior edit history is assumed. Admin **Files → Download** and automatic backups include this sheet. The grid’s **Export to Excel** omits it.
 
 ---
 
@@ -201,8 +201,8 @@ After login. Functions:
 - **Can delete any record** by clicking the trash icon (🗑️) in the rightmost column. A confirmation is required. Deletions are recorded in the Edit History with `_ROW_DELETED` event.
 - **Record locks are not displayed** for admins. Locks are user-specific and do not restrict admin access. Admins can edit any record regardless of locks held by users.
 
-**Download**
-- Download any data file as an Excel workbook. The download includes three sheets:
+**Files → Download**
+- The full saved workbook includes three sheets regardless of active grid filters.
   1. **Data sheet**: Current state of all records with all columns (including Owner, Group, Last Updated, Record Status, and Record ID)
   2. **Schema sheet**: Field definitions (original schema)
   3. **Edit History sheet**: Complete audit trail of all field changes with Record ID, Field Name, Old Value, New Value, Changed By (user ID), and Changed At (timestamp). Row additions and deletions are also included.
@@ -260,9 +260,9 @@ Displays one button per active data file uploaded by the admin. Button label is 
 #### Record Filtering
 
 - Normal users see records where `Owner` matches their userid or where `Owner` is `ALL`.
-- Vetters see records where `Group` matches their group or where `Group` is `ALL`.
+- Vetters additionally see records where `Group` matches their group or is `ALL`.
 - Admins see all records.
-- The `Owner` column is hidden from the user view.
+- Only the admin grid displays the `Owner` and `Group` columns.
 - New records added by the user have `Owner` set to their userid and `Group` set to their group.
 
 #### Grid Layout
@@ -278,6 +278,27 @@ Displays one button per active data file uploaded by the admin. Button label is 
   - `Date (DD/MM/YYYY)` → date picker cell editor accepting flexible formats
 - Keyboard navigation: Tab and arrow keys move between cells. Cell focus drives the context panel (see below).
 - **URLs are automatically detected and made clickable** in cell display (http://, https://, ftp://, www., etc.)
+
+#### Edit history, filtering and current-view export
+
+The shared data-entry grid orders its actions as **+ Add Record**, **Show Edits**, **Edited Only**, **Export to Excel**, then **Submit** for users and vetters or **Save All** for admins. Both toggles start off for each dataset.
+
+| Edited Only | Show Edits | Matching records in grid and workbook | Cell indicators |
+|---|---|---|---|
+| Off | Off | All | None |
+| Off | On | All | Yellow grid triangles and yellow Excel cells with red text |
+| On | Off | Records with saved edits | None |
+| On | On | Records with saved edits | Yellow grid triangles and yellow Excel cells with red text |
+
+**History source.** The first active toggle requests `GET /api/files/{file_id}/edited-fields` or the admin equivalent `GET /api/admin/files/{file_id}/edited-fields`. Both return distinct record and field pairs in `edited`. The user endpoint applies record visibility rules. The browser indexes pairs by record ID and field name, including `Record Status`. Ignore null record IDs, blank field names and the events `_ROW_ADDED` and `_ROW_DELETED`. A field remains edited after its original value is restored.
+
+**Filtering.** AG Grid applies the external filter alongside column filters without changing the loaded rows or the set of pending edits. The status bar reports the matching count against the total. Adding or copying a row disables Edited Only and retains column filters. Submission includes pending changes even on filtered-out rows.
+
+**Refresh and errors.** Refresh active history after saving and during the ten-second record refresh. Discard stale responses on navigation. If a lookup fails, show Retry and block exports that rely on stale history. Disable export when no rows match, during submission or while preparing the download.
+
+**Workbook.** Finish active cell editing locally. If matching rows contain drafts, ask for confirmation. Capture every matching row in sort order using `forEachNodeAfterFilterAndSort` and visible data columns in display order using `getAllDisplayedColumns`. Exclude action columns, internal row IDs, hidden metadata and audit entries. Preserve formatted dates, native booleans, numbers and literal strings. Retain Last Updated when visible.
+
+Generate one **Data** sheet in the browser with a frozen header row. Match edited cells by ID and field name before writing the workbook. When Show Edits is on, use solid yellow fill (`#FFFF00`) and red text (`#FF0000`) even for a previously edited cell that is now empty. Drafts alone never qualify. Use the sanitized dataset name and local date in `<dataset>-YYYY-MM-DD.xlsx`. Report Excel size limits without truncating. Export never saves records or changes locks through a submission.
 
 #### Vetting Workflow & Vetted-Lock
 
@@ -508,9 +529,9 @@ id (PK), userid, login_at, logout_at (nullable), last_activity
 - Detailed validation messages guide users to correct invalid entries.
 
 ### Excel Import / Export
-- Downloads include three sheets: Data, Schema, and Edit History (full audit trail).
+- Grid exports contain one Data sheet for the current view. Admin file downloads and backups contain Data, Schema and Edit History.
 - Uploads accept an optional Edit History sheet to pre-populate audit history.
-- Fully compatible with re-uploading for data migration or backup.
+- Use the full three-sheet workbook for migration or restoration.
 
 ### Reset All Data
 - Admin can permanently wipe all datasets, user accounts, and configuration.
@@ -587,8 +608,11 @@ conduvet/
 │   │   │   ├── ContextPanel.jsx
 │   │   │   └── ReportViewer.jsx
 │   │   ├── hooks/
+│   │   │   ├── useEditHistory.js     # Shared markers and record filter
 │   │   │   └── useSessionTimeout.js
 │   │   ├── utils/
+│   │   │   ├── editHistory.js
+│   │   │   ├── viewExport.js
 │   │   │   └── schemaHelpers.jsx
 │   │   └── api.js
 │   ├── package.json
@@ -600,6 +624,8 @@ conduvet/
 ---
 
 ## Notes for Implementation
+
+The frontend footer displays `ConduVet v0.4` and FastAPI exposes version `0.4.0`. The production Nginx configuration applies Content-Security-Policy and Permissions-Policy to all responses using `always`. Scripts and API connections are restricted to the same origin. Camera, microphone and geolocation are disabled. Verify the headers with `tests/security_headers.py` and run `npm test` from `frontend/` for saved-edit and workbook tests.
 
 - The `schema_parser.py` module is critical. It must parse all data type patterns (including `Boolean`) and the `depends_on` expression language. Build and unit-test it independently before wiring into the grid.
 - AG Grid column definitions should be generated client-side from the schema API response so that adding a new file automatically produces the correct grid configuration without frontend code changes.

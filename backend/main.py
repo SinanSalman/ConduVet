@@ -414,7 +414,7 @@ _run_migrations()
 app = FastAPI(
     title="ConduVet",
     description="Crowd-sourced tabular data vetting platform",
-    version="0.3.0",
+    version="0.4.0",
 )
 
 # Attach rate limiter and its 429 error handler

@@ -38,6 +38,8 @@ services:
           path: ./backend/requirements.txt
 
   frontend:
+    environment:
+      TRUSTED_PROXY_IP: "${TRUSTED_PROXY_IP:-}"
     build:
       context: ./frontend
       dockerfile: Dockerfile

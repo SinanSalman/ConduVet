@@ -518,6 +518,28 @@ Set these in `docker-compose.yml` (under `backend.environment`) or as shell envi
 
 ## Authentication & Security
 
+### Optional trusted reverse proxy
+
+All Compose files default to ignoring forwarded client addresses for admin access.
+For a single trusted reverse proxy, set `TRUSTED_PROXY_IP` in the server's Compose
+`.env` file to the proxy address seen by Nginx. For example, if verified by IT:
+
+```dotenv
+TRUSTED_PROXY_IP=192.0.2.1
+```
+
+Only enable this when that peer is a controlled HTTP proxy that overwrites
+`X-Forwarded-For` or appends the verified client address. A shared NAT gateway
+does not qualify. Keep the backend private and list the workstation IP in
+`admin_allowed_ips`. Nginx trusts only the configured peer and uses the
+rightmost untrusted address. Only a single dotted-decimal IPv4 address is
+accepted. Invalid settings stop the frontend at startup.
+
+Run `docker compose up -d --build --no-deps frontend` after installing this change.
+For later changes, recreate the frontend with `docker compose up -d --no-deps --force-recreate frontend`.
+Remove the setting or leave it empty to disable trust. Check `docker compose logs -f frontend`
+from two workstations and verify only the allowed address reaches admin authentication.
+
 ### Browser policies
 
 The production frontend image uses `frontend/nginx.conf`. Nginx sends an enforced Content-Security-Policy with same-origin scripts and API connections. Permissions-Policy disables camera, microphone and geolocation. Both headers apply to error responses too. The Vite development server does not use this Nginx configuration.

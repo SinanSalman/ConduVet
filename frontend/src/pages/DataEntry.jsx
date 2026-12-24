@@ -21,6 +21,8 @@ import {
   unlockRecord,
   getFileLocks,
   deleteRecord,
+  getEditedFields,
+  getAdminEditedFields,
 } from '../api'
 import { parseDataType, validateCell, formatDate, formatDateTime, formatDateByFormat, renderUrlsAsLinks, normalizeDateString, toBoolean } from '../utils/schemaHelpers.jsx'
 import ContextPanel from '../components/ContextPanel'
@@ -57,6 +59,7 @@ function buildColumnDefs(
   onDeleteRecord = null,
   newRecordIds = new Set(),
   onCopyRecord = null,
+  isCellEdited = null,
 ) {
   const normalizeValue = value => String(value || '').trim().toUpperCase()
   // Resolve the canonical vetting-status field name from the schema once,
@@ -233,6 +236,15 @@ function buildColumnDefs(
         }
         const err = validateCell(params.value, field, params.data?.data)
         return err ? { backgroundColor: '#fee2e2', borderColor: '#fca5a5' } : {}
+      }
+    }
+
+    // Show Edits marker: filled corner triangle (see .cell-edited in index.css).
+    // Composited accent — applied on top of whatever base cell styling exists,
+    // so validation-error red, locked grey, and protected amber are never masked.
+    if (isCellEdited) {
+      col.cellClassRules = {
+        'cell-edited': params => isCellEdited(params.data?.id, field.field_name),
       }
     }
 
@@ -480,6 +492,57 @@ export default function DataEntry({ isAdmin = false }) {
     updateGridStats()
   }, [rowData, updateGridStats])
 
+  // ── Show Edits toggle (composited corner-triangle marker) ─────────────
+  // The toggle flag and edited-cells map live in refs so the cellClassRules
+  // closures read them without rebuilding column defs; toggling calls
+  // refreshCells({ force: true }) to re-evaluate classes in place.
+  const [showEdits, setShowEdits] = useState(false)
+  const [editsLoading, setEditsLoading] = useState(false)
+  const showEditsRef = useRef(false)
+  const editedCellsRef = useRef(null) // Set of "recordId|fieldName" | null (not yet fetched)
+
+  const isCellEdited = useCallback((recordId, fieldName) => {
+    if (!showEditsRef.current || recordId == null) return false
+    return editedCellsRef.current?.has(`${recordId}|${fieldName}`) ?? false
+  }, [])
+
+  const refreshCellClasses = useCallback(() => {
+    gridRef.current?.api?.refreshCells({ force: true })
+  }, [])
+
+  const fetchEditedFields = useCallback(async () => {
+    try {
+      const rows = await (isAdmin ? getAdminEditedFields : getEditedFields)(fileId)
+      editedCellsRef.current = new Set(rows.map(([rid, fname]) => `${rid}|${fname}`))
+      refreshCellClasses()
+    } catch (err) {
+      console.error('Failed to load edited-fields map:', err)
+    }
+  }, [fileId, isAdmin, refreshCellClasses])
+
+  const handleToggleShowEdits = useCallback(async () => {
+    if (showEdits) {
+      showEditsRef.current = false
+      setShowEdits(false)
+      refreshCellClasses()
+      return
+    }
+    setEditsLoading(true)
+    if (editedCellsRef.current === null) {
+      await fetchEditedFields()
+    }
+    showEditsRef.current = true
+    setShowEdits(true)
+    setEditsLoading(false)
+    refreshCellClasses()
+  }, [showEdits, fetchEditedFields, refreshCellClasses])
+
+  // Re-fetch the edited map after a successful submit so freshly submitted
+  // changes gain their markers immediately (no-op while the toggle is OFF).
+  const refreshEditedMarkers = useCallback(() => {
+    if (showEditsRef.current) fetchEditedFields()
+  }, [fetchEditedFields])
+
   // Focused cell state for context panel
   const [focusedCell, setFocusedCell] = useState(null)
 
@@ -646,8 +709,9 @@ export default function DataEntry({ isAdmin = false }) {
       handleDeleteRecord,
       newRecordIds,
       handleCopyRecord,
+      isCellEdited,
     ),
-    [schema, isAdmin, currentUserId, currentUserRole, currentUserGroup, handleDeleteRecord, newRecordIds, handleCopyRecord],
+    [schema, isAdmin, currentUserId, currentUserRole, currentUserGroup, handleDeleteRecord, newRecordIds, handleCopyRecord, isCellEdited],
   )
 
   const defaultColDef = useMemo(() => ({
@@ -903,6 +967,7 @@ export default function DataEntry({ isAdmin = false }) {
       if (isAdmin) {
         await updateAdminRecords(fileId, payload)
         setSubmitMsg({ type: 'success', text: 'Records saved successfully.' })
+        refreshEditedMarkers()
         dirtyIds.current.clear()
         setNewRecordIds(new Set())  // Clear new record tracking after submit
         // Unlock records for admin
@@ -919,6 +984,7 @@ export default function DataEntry({ isAdmin = false }) {
           type: 'success',
           text: `Submitted successfully — ${result.saved ?? toSend.length} record(s) saved.`,
         })
+        refreshEditedMarkers()
         dirtyIds.current.clear()
         setNewRecordIds(new Set())  // Clear new record tracking after submit
         // Unlock records for user
@@ -1010,6 +1076,19 @@ export default function DataEntry({ isAdmin = false }) {
           </h2>
         </div>
         <div className="flex items-center gap-2">
+          <button
+            onClick={handleToggleShowEdits}
+            disabled={editsLoading}
+            aria-pressed={showEdits}
+            title="Mark cells that have edits in the history with a yellow corner triangle"
+            className={
+              showEdits
+                ? 'text-sm bg-yellow-400 hover:bg-yellow-500 text-gray-900 px-3 py-1.5 rounded-lg transition-colors disabled:opacity-50'
+                : 'text-sm bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded-lg transition-colors disabled:opacity-50'
+            }
+          >
+            {editsLoading ? 'Show Edits…' : 'Show Edits'}
+          </button>
           <button
             onClick={handleAddRecord}
             className="text-sm bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded-lg transition-colors"

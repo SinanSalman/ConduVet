@@ -185,6 +185,18 @@ export async function verifyPIN(userid, pinCode) {
   return res.data
 }
 
+// ── Edited fields (Show Edits grid marker) ────────────────────────────
+
+export async function getEditedFields(fileId) {
+  const res = await api.get(`/files/${fileId}/edited-fields`)
+  return res.data.edited || []
+}
+
+export async function getAdminEditedFields(fileId) {
+  const res = await adminApi.get(`/admin/files/${fileId}/edited-fields`)
+  return res.data.edited || []
+}
+
 // ── Admin – Files ─────────────────────────────────────────────────────────────
 
 export async function getAdminFiles() {

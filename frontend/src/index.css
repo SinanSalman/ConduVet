@@ -14,3 +14,17 @@ html, body, #root {
 .ag-theme-alpine .ag-cell-invalid {
   background-color: #fee2e2 !important;
 }
+
+/* Show Edits: filled yellow corner-triangle marker on cells that have
+   edit history. Composited via background-image so it never replaces the
+   cell's own background-color — validation-error red, locked grey, and
+   protected amber stay visible underneath. The triangle occupies the
+   top-right 10x10 corner: a 45deg gradient whose yellow half-above-the-
+   anti-diagonal forms a right triangle with legs along the cell's top and
+   right edges. */
+.ag-theme-alpine .ag-cell.cell-edited {
+  background-image: linear-gradient(45deg, transparent 50%, #facc15 50%);
+  background-size: 10px 10px;
+  background-position: top right;
+  background-repeat: no-repeat;
+}

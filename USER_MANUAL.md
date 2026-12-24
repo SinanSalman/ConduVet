@@ -82,12 +82,15 @@ The data entry interface is divided into four main sections:
 
 - **Dataset Name**: Shows the name of the dataset you're working with
 - **Back Button**: Returns to the dashboard
+- **Show Edits Button**: Toggles yellow corner-triangle markers on cells that have edit history
 - **+ Add Record Button**: Creates a new empty record
 - **Submit Button**: Saves all changes to the database
 
 ### Data Grid
 
 The data grid displays your records as rows and fields as columns.
+
+**Show Edits toggle:** the **Show Edits** button in the header bar marks every cell that has been changed at least once (according to the audit history) with a small **filled yellow triangle** in its top-right corner. It is a pure overlay: validation-error red, locked-record grey, and protected-field amber keep their normal appearance — marked cells simply gain the triangle. Toggling the button off removes all markers. Note that a triangle means "this field has edit history", even if the value was later changed back to its original.
 
 **Navigation:**
 - **Tab Key**: Move to the next cell

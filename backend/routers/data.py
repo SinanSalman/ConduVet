@@ -191,6 +191,57 @@ def get_user_records(
 
 
 # ---------------------------------------------------------------------------
+# GET /files/{file_id}/edited-fields
+# ---------------------------------------------------------------------------
+
+@router.get("/files/{file_id}/edited-fields")
+def get_edited_fields(
+    file_id: int,
+    current_user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Return distinct (record_id, field_name) pairs that have edit history.
+
+    Restricted to records visible to the requesting user (same rule as
+    get_user_records). Powers the grid's "Show Edits" corner-triangle marker.
+    Response: {"edited": [[record_id, field_name], ...]}
+    """
+    userid = current_user["sub"].upper()
+    user = get_user_profile(db, userid)
+    if user is None:
+        raise HTTPException(status_code=401, detail="User not found")
+    user_group = normalize_tag(user.group_name)
+    user_role = get_user_role(db, userid)
+
+    # Lightweight visibility pass — only the columns the rule inspects,
+    # never the record_data payloads.
+    candidate_rows = (
+        db.query(DataRecord.id, DataRecord.owner, DataRecord.group_name)
+        .filter(DataRecord.file_id == file_id)
+        .all()
+    )
+    visible_ids = [
+        row.id
+        for row in candidate_rows
+        if record_visible_to_user(row, userid, user_group, user_role)
+    ]
+    if not visible_ids:
+        return {"edited": []}
+
+    pairs = (
+        db.query(FieldHistory.record_id, FieldHistory.field_name)
+        .filter(
+            FieldHistory.file_id == file_id,
+            FieldHistory.record_id.isnot(None),
+            FieldHistory.record_id.in_(visible_ids),
+        )
+        .distinct()
+        .all()
+    )
+    return {"edited": [[rid, fname] for rid, fname in pairs]}
+
+
+# ---------------------------------------------------------------------------
 # POST /files/{file_id}/records/new — create empty record
 # ---------------------------------------------------------------------------
 

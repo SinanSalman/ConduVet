@@ -1068,6 +1068,34 @@ def get_schema(
 
 
 # ---------------------------------------------------------------------------
+# GET /files/{file_id}/edited-fields — admin auth
+# ---------------------------------------------------------------------------
+
+@router.get("/files/{file_id}/edited-fields")
+def get_edited_fields_admin(
+    file_id: int,
+    _admin=Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Return distinct (record_id, field_name) pairs that have edit history.
+
+    Admin view — no record-visibility restriction. Powers the grid's
+    "Show Edits" corner-triangle marker.
+    Response: {"edited": [[record_id, field_name], ...]}
+    """
+    pairs = (
+        db.query(FieldHistory.record_id, FieldHistory.field_name)
+        .filter(
+            FieldHistory.file_id == file_id,
+            FieldHistory.record_id.isnot(None),
+        )
+        .distinct()
+        .all()
+    )
+    return {"edited": [[rid, fname] for rid, fname in pairs]}
+
+
+# ---------------------------------------------------------------------------
 # GET /files/{file_id}/records — admin auth (ALL records)
 # ---------------------------------------------------------------------------
 

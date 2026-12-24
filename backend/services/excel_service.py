@@ -3,12 +3,15 @@ Excel parsing and export using openpyxl only (no pandas).
 """
 
 import io
+import re
 from datetime import datetime, date, time
 from typing import Any, Optional
 
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
+
+from .schema_parser import parse_data_type
 
 # Columns that are system-managed and do not need to appear in the Schema sheet
 SYSTEM_COLUMNS = {"owner", "last updated", "record status"}
@@ -27,6 +30,13 @@ SCHEMA_HEADERS = [
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+def _time_display(value, fmt):
+    # Earlier uploads stored native Excel times with seconds, even for HH:MM.
+    if fmt == "HH:MM" and isinstance(value, str) and re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]:00", value):
+        return value[:5]
+    return value
+
 
 def _cell_value(cell) -> Any:
     """Return a cleaned, JSON-serialisable cell value (strip strings, keep None for empty).
@@ -216,7 +226,10 @@ def parse_excel(file_bytes: bytes) -> tuple[list[dict], list[dict], list[dict]]:
 
         description = _cell_value(row[schema_header_map["description"]])
         data_type = _cell_value(row[schema_header_map["data type"]]) or "Text"
-        sample_data = _cell_value(row[schema_header_map["sample data"]])
+        parsed = parse_data_type(str(data_type))
+        if re.match(r"^\s*time\s*\(", str(data_type), re.I) and parsed["type"] != "time":
+            raise ValueError(f"Invalid time format for '{field_name}'. Use Time (HH:MM) or Time (HH:MM:SS).")
+        sample_data = _time_display(_cell_value(row[schema_header_map["sample data"]]), parsed.get("time_format"))
         depends_on = _cell_value(row[schema_header_map["depends on"]])
         accept_null_raw = _cell_value(row[schema_header_map["accept null values"]])
         accept_null = _to_bool(accept_null_raw)
@@ -294,6 +307,10 @@ def parse_excel(file_bytes: bytes) -> tuple[list[dict], list[dict], list[dict]]:
     # Build column name lookup (case-insensitive)
     col_name_by_idx = {v: k for k, v in data_header_map.items()}
 
+    time_formats = {
+        s["field_name"].lower(): parse_data_type(s["data_type"]).get("time_format")
+        for s in schema_list
+    }
     data_rows: list[dict] = []
     for row_idx in range(data_header_row_idx + 1, len(data_rows_raw)):
         row = data_rows_raw[row_idx]
@@ -303,7 +320,7 @@ def parse_excel(file_bytes: bytes) -> tuple[list[dict], list[dict], list[dict]]:
         row_dict: dict[str, Any] = {}
         for col_idx, col_name in col_name_by_idx.items():
             if col_idx < len(row):
-                row_dict[col_name] = _cell_value(row[col_idx])
+                row_dict[col_name] = _time_display(_cell_value(row[col_idx]), time_formats.get(col_name.lower()))
             else:
                 row_dict[col_name] = None
         data_rows.append(row_dict)
@@ -384,7 +401,6 @@ def export_excel(file_id: int, db) -> bytes:
     Dates stored as ISO 8601 internally are exported in DD/MM/YYYY format.
     """
     from models.db_models import DataFile, SchemaDefinition, DataRecord, FieldHistory
-    from services.schema_parser import parse_data_type
 
     data_file = db.query(DataFile).filter(DataFile.id == file_id).first()
     if data_file is None:
@@ -438,11 +454,7 @@ def export_excel(file_id: int, db) -> bytes:
             15, len(col_name) + 4
         )
 
-    # Determine date/datetime fields for display formatting
-    type_by_field: dict[str, str] = {}
-    for s in schemas:
-        parsed = parse_data_type(s.data_type)
-        type_by_field[s.field_name] = parsed["type"]
+    type_by_field = {s.field_name: parse_data_type(s.data_type) for s in schemas}
 
     # Write data rows
     for row_idx, record in enumerate(records, start=2):
@@ -450,9 +462,12 @@ def export_excel(file_id: int, db) -> bytes:
         col_idx = 1
         for field_name in [s.field_name for s in schemas]:
             raw_val = rdata.get(field_name)
-            dtype = type_by_field.get(field_name, "text")
+            parsed = type_by_field[field_name]
+            dtype = parsed["type"]
             if dtype == "date" and raw_val is not None:
                 display_val = _date_to_display(raw_val)
+            elif dtype == "time":
+                display_val = _time_display(raw_val, parsed["time_format"])
             elif dtype == "datetime" and raw_val is not None:
                 display_val = _datetime_to_display(raw_val)
             else:

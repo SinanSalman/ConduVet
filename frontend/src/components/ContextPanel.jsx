@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import { getFieldHistory, getAdminFieldHistory } from '../api'
-import { formatDateTime, renderUrlsAsLinks } from '../utils/schemaHelpers.jsx'
+import { formatTime, parseDataType, formatDateTime, renderUrlsAsLinks } from '../utils/schemaHelpers.jsx'
 
 /**
  * ContextPanel — shown below the AG Grid.
@@ -87,7 +87,7 @@ export default function ContextPanel({ fileId, focusedCell, schema, isAdmin, rec
                   Sample
                 </span>
                 <p className="text-gray-700 mt-0.5 font-mono bg-white border border-gray-200 rounded px-2 py-0.5 text-xs">
-                  {String(fieldDef.sample_data)}
+                  {String(formatTime(fieldDef.sample_data, parseDataType(fieldDef.data_type).time_format))}
                 </p>
               </div>
             )}

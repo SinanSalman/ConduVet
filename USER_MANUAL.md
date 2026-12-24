@@ -377,6 +377,7 @@ As you edit cells and when you submit, the app checks:
 
 Date and datetime fields expect a specific format. The format is shown in the field description and error messages. Common formats include:
 
+- `Time (HH:MM)` accepts `08:05`. `Time (HH:MM:SS)` requires seconds, e.g. `08:05:30`. Use a 24-hour clock and leading zeros.
 - `DD/MM/YYYY` — e.g., `31/12/2024`
 - `YYYY-MM-DD` — e.g., `2024-12-31`
 - `DD.MM.YYYY` — e.g., `31.12.2024`

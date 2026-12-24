@@ -3,6 +3,8 @@
 .DS_Store
 get_latest_from_repository.sh
 temp/
+docs/
+tests/
 
 # Large files
 

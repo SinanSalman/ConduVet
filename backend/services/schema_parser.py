@@ -164,6 +164,11 @@ def parse_data_type(data_type: str) -> dict:
 
     s = data_type.strip()
 
+    time_match = re.fullmatch(r"Time\s*\(\s*(HH:MM(?::SS)?)\s*\)", s, re.I)
+    if time_match:
+        result.update(type="time", time_format=time_match[1].upper())
+        return result
+
     # Date / Datetime — must come before generic Text check
     # Match "Date ( ... )" with flexible format inside
     date_match = re.match(r"^Date\s*\(\s*(.+?)\s*\)$", s, re.IGNORECASE)
@@ -400,6 +405,14 @@ def validate_cell(
                     f"'{field_name}': '{value}' is not a valid choice. "
                     f"Select one of: {', '.join(options)}."
                 )
+
+    elif dtype == "time":
+        fmt = parsed["time_format"]
+        pattern = r"(?:[01][0-9]|2[0-3]):[0-5][0-9]"
+        if fmt == "HH:MM:SS":
+            pattern += r":[0-5][0-9]"
+        if not re.fullmatch(pattern, str(value)):
+            return f"'{field_name}' must be a valid 24-hour time in {fmt} format."
 
     elif dtype == "date":
         str_val = str(value).strip()

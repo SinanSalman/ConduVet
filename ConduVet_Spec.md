@@ -121,6 +121,7 @@ A table with the following columns (all required):
 | `Multiple (a,b,c,...)` | Multi-select; stored as comma-separated values |
 | `List (a,b,c,...)` | Single-select dropdown |
 | `Boolean` | Checkbox (true/false). Stored as boolean. Accepts: `true`/`false`, `1`/`0`, `yes`/`no` (case-insensitive) |
+| `Time (HH:MM)` or `Time (HH:MM:SS)` | 24-hour time with two digits per component, e.g. `08:05` or `17:30:45`. |
 | `Date (format)` | Date picker with flexible format specification. Format string may use any combination of: `dd` (day), `mm` (month), `yyyy` (year); separators can be any of: `/`, `:`, `-`, `.`, or space. Examples: `DD/MM/YYYY`, `YYYY-MM-DD`, `DD.MM.YYYY` |
 | `Date (format)` with time | Datetime picker. Format string may additionally include: `HH` (hours), `MM` (minutes), `SS` (seconds). Examples: `DD/MM/YYYY HH:MM:SS`, `YYYY-MM-DD HH:MM`, `DD.MM.YYYY HH:MM:SS` |
 

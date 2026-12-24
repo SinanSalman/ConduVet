@@ -1,3 +1,4 @@
+import { fieldAccess } from '../utils/fieldAccess'
 import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { AgGridReact } from '@ag-grid-community/react'
@@ -22,7 +23,7 @@ import {
   getFileLocks,
   deleteRecord,
 } from '../api'
-import { parseDataType, validateCell, formatDate, formatDateTime, formatDateByFormat, renderUrlsAsLinks, normalizeDateString, toBoolean } from '../utils/schemaHelpers.jsx'
+import { formatTime, parseDataType, validateCell, formatDate, formatDateTime, formatDateByFormat, renderUrlsAsLinks, normalizeDateString, toBoolean } from '../utils/schemaHelpers.jsx'
 import ContextPanel from '../components/ContextPanel'
 import useEditHistory from '../hooks/useEditHistory'
 import { snapshotView, writeViewXlsx, exportFilename } from '../utils/viewExport'
@@ -78,26 +79,16 @@ function buildColumnDefs(
     const group = recordGroup(rowData)
     return group === userGroup || group === 'ALL'
   }
-  const canEditRow = rowData => {
-    if (isAdmin) return true
-    if (isVetterForRow(rowData)) return true
-    return recordOwner(rowData) === normalizeValue(currentUserId)
-  }
-
-  // Returns true when the row is "vetted-locked" for the current user —
-  // i.e. they are the owner and the vetter has marked Vetted = true.
-  const isVettedLockedForCurrentUser = rowData => {
-    if (isAdmin || !vettingFieldName) return false
-    if (isVetterForRow(rowData)) return false
-    if (recordOwner(rowData) !== normalizeValue(currentUserId)) return false
-    return toBoolean(rowData?.data?.[vettingFieldName])
-  }
-
   // Check if a record has been vetted (regardless of owner)
   const isRecordVetted = rowData => {
     if (!vettingFieldName) return false
     return toBoolean(rowData?.data?.[vettingFieldName])
   }
+  const accessFor = (row, field) => fieldAccess(
+    row, currentUserId, isAdmin || isVetterForRow(row), isRecordVetted(row),
+    [true, 'true', 1].includes(field?.is_protected), newRecordIds.has(row?.id),
+  )
+
   // Cell renderer that makes URLs clickable
   const urlCellRenderer = (params) => {
     const value = params.value
@@ -190,43 +181,16 @@ function buildColumnDefs(
         return err ? { backgroundColor: '#fee2e2', borderColor: '#fca5a5' } : {}
       }
     } else {
-      col.editable = params => {
-        // Disable editing if locked by another user (active-edit lock)
-        if (params.data?.is_locked && params.data?.locked_by !== currentUserId) {
-          return false
-        }
-        // Vetted-lock: owners cannot edit a record the vetter has already marked vetted.
-        if (isVettedLockedForCurrentUser(params.data)) {
-          return false
-        }
-        if (!canEditRow(params.data)) {
-          return false
-        }
-        // Field-level protection: owner cannot edit protected fields on existing records
-        // (but CAN edit protected fields on newly created records)
-        const isNewRecord = newRecordIds.has(params.data?.id)
-        // Convert is_protected to boolean in case it comes as a string from API
-        const isProtected = field.is_protected === true || field.is_protected === 'true' || field.is_protected === 1
-        if (isProtected && !isNewRecord && !isAdmin && !isVetterForRow(params.data)) {
-          return false
-        }
-        return true
-      }
+      col.editable = params => accessFor(params.data, field) === 'editable'
       col.cellStyle = params => {
-        if (params.data?.is_locked && params.data?.locked_by !== currentUserId) {
+        const access = accessFor(params.data, field)
+        if (access === 'locked') {
           return { backgroundColor: '#f3f4f6', color: '#9ca3af', opacity: '0.6' }
         }
-        if (isVettedLockedForCurrentUser(params.data)) {
+        if (access === 'readonly') {
           return { backgroundColor: '#f3f4f6', color: '#9ca3af' }
         }
-        if (!canEditRow(params.data)) {
-          return { backgroundColor: '#f3f4f6', color: '#9ca3af' }
-        }
-        // Visual indicator for protected fields on existing records
-        const isNewRecord = newRecordIds.has(params.data?.id)
-        // Convert is_protected to boolean in case it comes as a string from API
-        const isProtected = field.is_protected === true || field.is_protected === 'true' || field.is_protected === 1
-        if (isProtected && !isNewRecord && !isAdmin && !isVetterForRow(params.data)) {
+        if (access === 'protected') {
           return {
             backgroundColor: '#fef3c7',  // Light yellow/amber
             color: '#b45309',             // Darker amber text
@@ -311,6 +275,12 @@ function buildColumnDefs(
         }
         return true
       }
+    } else if (parsed.type === 'time') {
+      col.cellEditor = 'agTextCellEditor'
+      col.cellEditorParams = { useFormatter: true }
+      col.valueFormatter = params => field.is_protected
+        ? formatTime(params.value, parsed.time_format) : (params.value ?? '')
+      delete col.cellRenderer
     } else if (parsed.type === 'date') {
       col.cellEditor = 'agTextCellEditor'
       col.valueFormatter = params => {
@@ -337,43 +307,23 @@ function buildColumnDefs(
     cols.push(col)
   }
 
-  // ── System columns (always read-only for users, always last) ──────────────
-
-  // Record Status (system status: New / Updated / Old / Archived)
+  const statusField = schema.find(field => field.field_name.toLowerCase() === 'record status')
   cols.push({
     field: 'record_status',
     headerName: 'Record Status',
     cellClassRules: {
       'cell-edited': params => isCellEdited?.(params.data?.id, 'Record Status'),
     },
-    editable: params => {
-      // Admin can always edit
-      if (isAdmin) return true
-      // In user mode: vetters can edit their group; normal users can edit their own records.
-      if (isVetterForRow(params.data)) return true
-      const isOwner = recordOwner(params.data) === normalizeValue(currentUserId)
-      // Owner cannot edit if vetted (vetted-lock)
-      if (isOwner && isVettedLockedForCurrentUser(params.data)) {
-        return false
-      }
-      // Owner can edit (when not vetted), others cannot
-      return isOwner
-    },
+    editable: params => accessFor(params.data, statusField) === 'editable',
     cellEditor: 'agSelectCellEditor',
     cellEditorParams: { values: ['Old', 'New', 'Updated', 'Archived'] },
     width: 120,
     cellStyle: params => {
-      const isOwner = recordOwner(params.data) === normalizeValue(currentUserId)
-      // If not owner, vetter, or admin, grey out
-      if (!isOwner && !isVetterForRow(params.data) && !isAdmin) {
-        return { backgroundColor: '#f3f4f6', color: '#9ca3af' }
-      }
-      // Check lock status
-      if (params.data?.is_locked && params.data?.locked_by !== currentUserId) {
+      const access = accessFor(params.data, statusField)
+      if (access === 'locked') {
         return { backgroundColor: '#f3f4f6', color: '#9ca3af', opacity: '0.6' }
       }
-      // Owner vetted-lock
-      if (isOwner && isVettedLockedForCurrentUser(params.data)) {
+      if (access !== 'editable') {
         return { backgroundColor: '#f3f4f6', color: '#9ca3af' }
       }
       const s = params.value
@@ -735,6 +685,17 @@ function DataGrid({ fileId, isAdmin }) {
 
         setSchema(schemaFields)
         setDisplayName(datasetName)
+        // Normalize legacy Excel values before editing, without changing protected data on submit.
+        for (const field of schemaFields) {
+          const parsed = parseDataType(field.data_type)
+          if (parsed.type !== 'time' || field.is_protected) continue
+          const key = field.field_name
+          for (const record of recordsData || []) {
+            if (record.data?.[key] != null) {
+              record.data[key] = formatTime(record.data[key], parsed.time_format)
+            }
+          }
+        }
         setRowData(recordsData || [])
 
         // Load lock status for all records (user mode only — locks are user-specific)

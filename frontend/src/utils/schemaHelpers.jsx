@@ -14,6 +14,9 @@ export function parseDataType(dataType) {
   if (!dataType) return { type: 'text' }
   const raw = dataType.trim()
 
+  const timeMatch = raw.match(/^time\s*\(\s*(HH:MM(?::SS)?)\s*\)$/i)
+  if (timeMatch) return { type: 'time', time_format: timeMatch[1].toUpperCase() }
+
   // Date with custom format — match "Date ( ... )" with flexible format
   const dateMatch = raw.match(/^date\s*\(\s*(.+?)\s*\)$/i)
   if (dateMatch) {
@@ -221,6 +224,14 @@ export function validateCell(value, fieldDef, rowData) {
       const over = len - parsed.max_length
       return `"${fieldDef.field_name}" is ${len} characters long but the maximum is ${parsed.max_length}. Please shorten it by ${over} character(s).`
     }
+  }
+
+  if (parsed.type === 'time') {
+    const pattern = parsed.time_format === 'HH:MM'
+      ? /^(?:[01]\d|2[0-3]):[0-5]\d$/
+      : /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/
+    return pattern.test(String(value)) ? null
+      : `"${fieldDef.field_name}" must be a valid 24-hour time in ${parsed.time_format} format.`
   }
 
   if (parsed.type === 'date') {
@@ -522,4 +533,10 @@ export function renderUrlsAsLinks(text) {
   }
 
   return parts.length > 0 ? parts : text
+}
+
+// Older Excel imports stored HH:MM values with a trailing :00.
+export function formatTime(value, format) {
+  return format === 'HH:MM' && /^(?:[01]\d|2[0-3]):[0-5]\d:00$/.test(value)
+    ? value.slice(0, 5) : value
 }

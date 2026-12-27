@@ -58,6 +58,11 @@ class DataFile(Base):
     )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
+    # is_active is the existing soft-delete flag. Suspension is independent.
+    allowed_groups: Mapped[list] = mapped_column(JSONB, default=lambda: ["ALL"], server_default='["ALL"]')
+    user_access_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    access_revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
     schema_definitions: Mapped[list["SchemaDefinition"]] = relationship(
         "SchemaDefinition", back_populates="data_file", cascade="all, delete-orphan"
     )

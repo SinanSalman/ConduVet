@@ -406,6 +406,12 @@ def _run_migrations():
             conn.commit()
 
 
+        # Migration 017: preserve existing dataset policies on subsequent starts.
+        from services.dataset_access import migrate_access
+        migrate_access(conn)
+        conn.commit()
+
+
 _run_migrations()
 
 # ---------------------------------------------------------------------------

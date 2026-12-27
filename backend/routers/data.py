@@ -24,6 +24,7 @@ from services.access_control import (
     user_can_delete_record,
     user_can_vet_record,
 )
+from services.dataset_access import can_access
 from services.schema_parser import validate_cell
 
 router = APIRouter(prefix="/api", tags=["data"])
@@ -110,6 +111,9 @@ def list_active_files(
     _user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    user = get_user_profile(db, _user["sub"])
+    if not user:
+        return []
     files = db.query(DataFile).filter(DataFile.is_active.is_(True)).all()
     return [
         {
@@ -117,15 +121,32 @@ def list_active_files(
             "filename": f.filename,
             "display_name": f.display_name,
         }
-        for f in files
+        for f in files if can_access(f, user.group_name)
     ]
 
 
 # ---------------------------------------------------------------------------
+def require_dataset_access(file_id: int, user=Depends(get_current_user), db: Session = Depends(get_db)):
+    # Concurrent user requests may share the file lock. Policy/roster updates
+    # take an exclusive lock before changing admission or clearing record locks.
+    file = db.query(DataFile).filter_by(id=file_id).with_for_update(read=True).first()
+    profile = get_user_profile(db, user["sub"])
+    if not file or not profile or not can_access(file, profile.group_name):
+        raise HTTPException(status_code=404, detail="File not found")
+
+
+file_routes = APIRouter(dependencies=[Depends(require_dataset_access)])
+
+
+@file_routes.get("/files/{file_id}/access")
+def check_access(file_id: int):
+    return {"ok": True}
+
+
 # GET /files/{file_id}/schema
 # ---------------------------------------------------------------------------
 
-@router.get("/files/{file_id}/schema")
+@file_routes.get("/files/{file_id}/schema")
 def get_schema(
     file_id: int,
     _user=Depends(get_current_user),
@@ -164,7 +185,7 @@ def get_schema(
 # GET /files/{file_id}/records — current user's records + ALL-owner records
 # ---------------------------------------------------------------------------
 
-@router.get("/files/{file_id}/records")
+@file_routes.get("/files/{file_id}/records")
 def get_user_records(
     file_id: int,
     current_user: dict = Depends(get_current_user),
@@ -194,7 +215,7 @@ def get_user_records(
 # GET /files/{file_id}/edited-fields
 # ---------------------------------------------------------------------------
 
-@router.get("/files/{file_id}/edited-fields")
+@file_routes.get("/files/{file_id}/edited-fields")
 def get_edited_fields(
     file_id: int,
     current_user: dict = Depends(get_current_user),
@@ -245,7 +266,7 @@ def get_edited_fields(
 # POST /files/{file_id}/records/new — create empty record
 # ---------------------------------------------------------------------------
 
-@router.post("/files/{file_id}/records/new")
+@file_routes.post("/files/{file_id}/records/new")
 def create_new_record(
     file_id: int,
     current_user: dict = Depends(get_current_user),
@@ -299,7 +320,7 @@ def create_new_record(
 # POST /files/{file_id}/submit — validate + save changed records
 # ---------------------------------------------------------------------------
 
-@router.post("/files/{file_id}/submit")
+@file_routes.post("/files/{file_id}/submit")
 def submit_records(
     file_id: int,
     submissions: list[dict],
@@ -507,7 +528,7 @@ def submit_records(
 # GET /files/{file_id}/records/{record_id}/history/{field_name}
 # ---------------------------------------------------------------------------
 
-@router.get("/files/{file_id}/records/{record_id}/history/{field_name}")
+@file_routes.get("/files/{file_id}/records/{record_id}/history/{field_name}")
 def get_field_history(
     file_id: int,
     record_id: int,
@@ -569,7 +590,7 @@ def get_field_history(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/files/{file_id}/records/{record_id}/lock")
+@file_routes.post("/files/{file_id}/records/{record_id}/lock")
 def lock_record(
     file_id: int,
     record_id: int,
@@ -632,7 +653,7 @@ def lock_record(
     return {"ok": True, "locked_by": userid}
 
 
-@router.post("/files/{file_id}/records/{record_id}/unlock")
+@file_routes.post("/files/{file_id}/records/{record_id}/unlock")
 def unlock_record(
     file_id: int,
     record_id: int,
@@ -678,7 +699,7 @@ def unlock_record(
     return {"ok": True}
 
 
-@router.get("/files/{file_id}/locks")
+@file_routes.get("/files/{file_id}/locks")
 def get_file_locks(
     file_id: int,
     _user=Depends(get_current_user),
@@ -710,7 +731,7 @@ def get_file_locks(
     ]
 
 
-@router.delete("/files/{file_id}/records/{record_id}")
+@file_routes.delete("/files/{file_id}/records/{record_id}")
 def delete_record(
     file_id: int,
     record_id: int,
@@ -770,3 +791,6 @@ def delete_record(
         raise HTTPException(status_code=500, detail="Failed to delete record. Please try again.")
 
     return {"ok": True, "deleted_record_id": record_id}
+
+
+router.include_router(file_routes)

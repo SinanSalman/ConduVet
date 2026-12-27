@@ -42,3 +42,130 @@ class PolicyTests(unittest.TestCase):
             migrate_access(conn)
             self.assertEqual(sql("SELECT * FROM data_files ORDER BY id").all(),
                              [(1, True, ["AUH"], False, 0), (2, False, ["ALL"], True, 0)])
+
+
+@unittest.skipUnless(os.getenv("CV_TEST_DB") == "1", "requires disposable PostgreSQL and httpx")
+class AccessAPI(unittest.TestCase):
+    def setUp(self):
+        from uuid import uuid4
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from auth.jwt import get_current_admin, get_current_user
+        from database import Base, get_db
+        from models.db_models import AppUser, DataRecord, SchemaDefinition
+        from routers import admin, data
+        schema = "cvtest_" + uuid4().hex
+        with engine.begin() as c:
+            c.exec_driver_sql(f"CREATE SCHEMA {schema}")
+
+        def cleanup():
+            with engine.begin() as c:
+                c.exec_driver_sql(f"DROP SCHEMA {schema} CASCADE")
+        self.addCleanup(cleanup)
+        scoped = create_engine(engine.url, connect_args={"options": f"-csearch_path={schema}"})
+        self.addCleanup(scoped.dispose)
+        Base.metadata.create_all(scoped)
+        self.session = sessionmaker(scoped, autoflush=False)
+
+        def sessions():
+            with self.session() as db:
+                yield db
+
+        app = FastAPI()
+        app.include_router(data.router)
+        app.include_router(admin.router)
+        app.dependency_overrides[get_db] = sessions
+        self.uid = "D"
+        app.dependency_overrides[get_current_user] = lambda: {"sub": self.uid}
+        app.dependency_overrides[get_current_admin] = lambda: {"sub": "ADMIN"}
+        self.client = TestClient(app, headers={"X-Real-IP": "127.0.0.1"})
+        with self.session.begin() as db:
+            for uid, group in [("A", "AUH"), ("D", "DXB"), ("V", "DXB"), ("X", "ALL")]:
+                db.add(AppUser(userid=uid, group_name=group, name=uid, email=uid, password_hash="",
+                               role="Vetter" if uid == "V" else "Normal"))
+            for i in (1, 2):
+                db.add(DataFile(id=i, filename=str(i), display_name=str(i)))
+            db.flush()
+            db.add(SchemaDefinition(file_id=1, field_name="Fixed", data_type="Text", is_protected=True))
+            for i, uid in enumerate(["D", "A", "D"], 1):
+                db.add(DataRecord(file_id=2 if i == 3 else 1, owner=uid, is_locked=True,
+                                  locked_by=uid, record_status="Old", record_data={"Fixed": "ok"}))
+
+    def patch(self, revision=0, **settings):
+        return self.client.patch("/api/admin/files/1/access", json=dict(access_revision=revision, **settings))
+
+    def test_routes(self):
+        c = self.client
+        self.assertEqual(c.get("/api/admin/access-groups").json(), ["AUH", "DXB"])
+        self.assertEqual(self.patch(allowed_groups=[]).status_code, 422)
+        self.assertEqual(self.patch(allowed_groups=["auh"]).status_code, 200)
+        self.assertEqual(self.patch(user_access_enabled=False).status_code, 409)
+        for self.uid in ("V", "D", "X", "REMOVED"):
+            self.assertNotIn(1, [f["id"] for f in c.get("/api/files").json()])
+            for method, path in [("GET", p) for p in ("schema", "records", "locks", "access",
+                    "edited-fields", "records/1/history/Fixed")] + [
+                    ("POST", p) for p in ("submit", "records/new", "records/1/lock",
+                                          "records/1/unlock")] + [("DELETE", "records/1")]:
+                for file_id in (1, 999):
+                    res = c.request(method, f"/api/files/{file_id}/{path}", json=[])
+                    self.assertEqual((res.status_code, res.json()), (404, {"detail": "File not found"}), path)
+        self.uid = "A"
+        self.assertEqual([r["id"] for r in c.get("/api/files/1/records").json()], [2])
+        self.assertEqual(c.post("/api/files/1/records/3/lock").status_code, 404)
+        self.assertEqual(c.post("/api/files/1/submit", json=[{"id": 2, "data": {"Fixed": "x"}}]).status_code, 422)
+        self.assertEqual(c.get("/api/files/1/locks").json()[0]["id"], 2)
+        self.assertEqual(self.patch(1, user_access_enabled=False).status_code, 200)
+        self.assertEqual(c.get("/api/files/1/access").status_code, 404)
+        self.assertEqual(c.put("/api/admin/files/1/records", json=[{"id": 2, "data": {}}]).status_code, 200)
+        self.assertEqual(self.patch(2, allowed_groups=["DXB"]).status_code, 200)
+        self.assertEqual(self.patch(3, user_access_enabled=True).status_code, 200)
+        self.assertEqual(c.get("/api/files/1/access").status_code, 404)
+        self.uid = "D"
+        self.assertEqual(c.get("/api/files/1/locks").json(), [])
+        self.assertEqual(len(c.get("/api/files/2/locks").json()), 1)
+        self.assertEqual(self.patch(4, allowed_groups=["ALL"]).status_code, 200)
+        c.delete("/api/admin/files/1")
+        self.assertEqual(self.patch(5, user_access_enabled=True).status_code, 404)
+
+    def test_concurrent_revocation(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from models.db_models import DataRecord
+        with self.session() as db, ThreadPoolExecutor() as pool:
+            file = db.query(DataFile).filter_by(id=1).with_for_update().one()
+            file.user_access_enabled = False
+            db.flush()
+            pending = pool.submit(self.client.post, "/api/files/1/submit",
+                                  json=[{"id": 1, "data": {"Fixed": "ok", "Other": "edit"}}])
+            try:
+                with self.assertRaises(TimeoutError):
+                    pending.result(timeout=0.25)
+            finally:
+                db.commit()
+            self.assertEqual(pending.result().status_code, 404)
+            self.assertNotIn("Other", db.get(DataRecord, 1).record_data)
+
+    def test_roster_and_rollback(self):
+        import tempfile
+        from unittest.mock import patch
+        from models.db_models import AppConfig, DataRecord
+        with patch("routers.admin.release_excluded_locks", side_effect=RuntimeError("rollback")):
+            with self.assertRaises(RuntimeError):
+                self.patch(user_access_enabled=False)
+        with self.session() as db:
+            self.assertTrue(db.get(DataFile, 1).user_access_enabled)
+            self.assertTrue(db.get(DataRecord, 1).is_locked)
+        self.assertEqual(self.patch(allowed_groups=["DXB"]).status_code, 200)
+        with tempfile.TemporaryDirectory() as directory:
+            with self.session.begin() as db:
+                db.add(AppConfig(title="Test", admin_account="ADMIN", admin_pass_hash="test",
+                                 users_file_path=directory + "/users.csv"))
+            roster = "userid,name,password,email,group,role\nD,D,,d@example.org,AUH,Normal\n"
+            res = self.client.post("/api/admin/config/users", files={"users_file": ("users.csv", roster)})
+            self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(self.client.get("/api/files/1/access").status_code, 404)
+        self.assertEqual(self.client.get("/api/files/2/access").status_code, 200)
+        with self.session() as db:
+            self.assertFalse(db.get(DataRecord, 1).is_locked)
+            self.assertTrue(db.get(DataRecord, 3).is_locked)

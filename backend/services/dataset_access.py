@@ -35,3 +35,19 @@ def validate_groups(groups, registered, previous):
     if any(g not in registered and g not in previous for g in names):
         raise ValueError("Unknown group. Reload the group list.")
     return names
+
+
+def release_excluded_locks(db, files):
+    """Caller holds the dataset locks. Resolve owners using the current roster."""
+    from models.db_models import AppUser, DataRecord
+
+    policies = {file.id: file for file in files}
+    if not policies:
+        return
+    locks = db.query(DataRecord, AppUser).outerjoin(
+        AppUser, AppUser.userid == DataRecord.locked_by
+    ).filter(DataRecord.file_id.in_(policies), DataRecord.is_locked.is_(True))
+    for record, user in locks:
+        if not user or not can_access(policies[record.file_id], user.group_name):
+            record.is_locked = False
+            record.locked_by = record.locked_at = None

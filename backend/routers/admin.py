@@ -34,6 +34,7 @@ from models.db_models import (
     UserSession,
 )
 from services.access_control import normalize_role, normalize_tag
+from services.dataset_access import release_excluded_locks, validate_groups
 from services.excel_service import export_excel, parse_excel
 from services.schema_parser import parse_data_type
 from services.session_service import expire_stale_sessions
@@ -709,6 +710,8 @@ async def update_config_users(
     with open(users_file_path, "wb") as fh:
         fh.write(users_content)
 
+    # Match the dataset-first lock order used by user requests.
+    files = db.query(DataFile).filter_by(is_active=True).order_by(DataFile.id).with_for_update().all()
     # Replace all user records
     db.query(AppUser).delete()
     for u in users:
@@ -722,6 +725,8 @@ async def update_config_users(
             password_hash=pwd_hash,
         ))
 
+    db.flush()
+    release_excluded_locks(db, files)
     db.commit()
     return {"ok": True, "user_count": len(users)}
 
@@ -729,6 +734,53 @@ async def update_config_users(
 # ---------------------------------------------------------------------------
 # GET /files — admin auth
 # ---------------------------------------------------------------------------
+
+def _access_settings(file):
+    return {
+        "allowed_groups": file.allowed_groups,
+        "user_access_enabled": file.user_access_enabled,
+        "access_revision": file.access_revision,
+    }
+
+
+def _registered_groups(db):
+    return sorted({normalize_tag(group) for group, in db.query(AppUser.group_name).distinct()} - {"ALL"})
+
+
+@router.get("/access-groups")
+def access_groups(_admin=Depends(get_current_admin), db: Session = Depends(get_db)):
+    return _registered_groups(db)
+
+
+@router.patch("/files/{file_id}/access")
+def update_access(file_id: int, changes: dict, _admin=Depends(get_current_admin),
+                  db: Session = Depends(get_db)):
+    file = db.query(DataFile).filter_by(id=file_id, is_active=True).with_for_update().first()
+    if not file:
+        raise HTTPException(404, "File not found")
+    if type(changes.get("access_revision")) is not int or set(changes) not in (
+        {"access_revision", "allowed_groups"}, {"access_revision", "user_access_enabled"}
+    ):
+        raise HTTPException(422, "Provide the access revision and one setting.")
+    if changes["access_revision"] != file.access_revision:
+        raise HTTPException(409, "Access changed. Reload the dataset list and try again.")
+    if "allowed_groups" in changes:
+        try:
+            file.allowed_groups = validate_groups(
+                changes["allowed_groups"], _registered_groups(db), file.allowed_groups
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+    else:
+        if type(changes["user_access_enabled"]) is not bool:
+            raise HTTPException(422, "Expected a boolean access setting.")
+        file.user_access_enabled = changes["user_access_enabled"]
+    file.access_revision += 1
+    release_excluded_locks(db, [file])
+    settings = _access_settings(file)
+    db.commit()
+    return settings
+
 
 @router.get("/files")
 def list_files(
@@ -750,6 +802,7 @@ def list_files(
                 "display_name": f.display_name,
                 "uploaded_at": f.uploaded_at.isoformat() if f.uploaded_at else None,
                 "is_active": f.is_active,
+                **_access_settings(f),
                 "record_count": count,
             }
         )

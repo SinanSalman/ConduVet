@@ -9,7 +9,7 @@ export default function DatasetAccessDialog({ file, onClose, onSave, saving, err
   const [search, setSearch] = useState('')
   const [selected, setSelected] = useState(file.allowed_groups)
   const all = selected.includes('ALL')
-  const { visible, valid, lost } = accessPreview(file.allowed_groups, selected, groups || [], search)
+  const { visible, valid, lost, dropsUnnamed } = accessPreview(file.allowed_groups, selected, groups || [], search)
 
   useEffect(() => {
     const node = dialog.current
@@ -61,9 +61,11 @@ export default function DatasetAccessDialog({ file, onClose, onSave, saving, err
             {' '}{all ? 'all groups' : selected.join(', ')} and admins.
           </>}
         </p>
-        {file.user_access_enabled && valid && lost.length > 0 &&
+        {file.user_access_enabled && valid && (lost.length > 0 || dropsUnnamed) &&
           <p className="bg-amber-50 text-amber-900 rounded-lg p-3 break-words">
-            {lost.join(', ')} will lose access immediately. Locks will be released and unsaved edits discarded.
+            {lost.length > 0 && <>{lost.join(', ')} will lose access immediately. </>}
+            {dropsUnnamed && <>Users without a named group will lose access immediately. </>}
+            Locks will be released and unsaved edits discarded.
           </p>}
       </fieldset>
       {error && <p role="alert" className="mt-3 text-red-700">{error}</p>}

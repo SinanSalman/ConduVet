@@ -8,11 +8,11 @@ export function monitorAccess(check, onDenied) {
     dispose()
     onDenied()
   }
-  async function verify() {
+  async function verify(rowIds) {
     if (signal.aborted) return false
     try {
-      await check(signal)
-      return !signal.aborted
+      const access = await check(signal, !!rowIds)
+      return !signal.aborted && (!rowIds || canExport(access, rowIds))
     } catch (error) {
       if (error.response?.status === 404 && error.response.data?.detail === 'File not found') deny()
       return false
@@ -23,4 +23,14 @@ export function monitorAccess(check, onDenied) {
     return verify()
   }
   return { verify, missing, signal, dispose }
+}
+
+export function sameProfile(access, group, role) {
+  return access.group === group && access.role === role
+}
+
+export function canExport(access, rowIds) {
+  if (!Array.isArray(access?.record_ids)) return false
+  const visible = new Set(access.record_ids)
+  return rowIds.every(id => visible.has(id))
 }

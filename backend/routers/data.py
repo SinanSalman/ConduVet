@@ -20,6 +20,7 @@ from services.access_control import (
     get_user_profile,
     get_user_role,
     normalize_tag,
+    normalize_role,
     record_visible_to_user,
     user_can_delete_record,
     user_can_vet_record,
@@ -138,9 +139,30 @@ def require_dataset_access(file_id: int, user=Depends(get_current_user), db: Ses
 file_routes = APIRouter(dependencies=[Depends(require_dataset_access)])
 
 
+def _visible_ids(db, file_id, userid, user_group, user_role):
+    # Lightweight visibility pass — only the columns the rule inspects,
+    # never the record_data payloads.
+    candidate_rows = (
+        db.query(DataRecord.id, DataRecord.owner, DataRecord.group_name)
+        .filter(DataRecord.file_id == file_id)
+        .all()
+    )
+    return [
+        row.id
+        for row in candidate_rows
+        if record_visible_to_user(row, userid, user_group, user_role)
+    ]
+
+
 @file_routes.get("/files/{file_id}/access")
-def check_access(file_id: int):
-    return {"ok": True}
+def check_access(file_id: int, include_records: bool = False,
+                 user=Depends(get_current_user), db: Session = Depends(get_db)):
+    profile = get_user_profile(db, user["sub"])
+    group, role = normalize_tag(profile.group_name), normalize_role(profile.role)
+    result = {"ok": True, "group": group, "role": role}
+    if include_records:
+        result["record_ids"] = _visible_ids(db, file_id, profile.userid, group, role)
+    return result
 
 
 # GET /files/{file_id}/schema
@@ -234,18 +256,7 @@ def get_edited_fields(
     user_group = normalize_tag(user.group_name)
     user_role = get_user_role(db, userid)
 
-    # Lightweight visibility pass — only the columns the rule inspects,
-    # never the record_data payloads.
-    candidate_rows = (
-        db.query(DataRecord.id, DataRecord.owner, DataRecord.group_name)
-        .filter(DataRecord.file_id == file_id)
-        .all()
-    )
-    visible_ids = [
-        row.id
-        for row in candidate_rows
-        if record_visible_to_user(row, userid, user_group, user_role)
-    ]
+    visible_ids = _visible_ids(db, file_id, userid, user_group, user_role)
     if not visible_ids:
         return {"edited": []}
 
@@ -358,17 +369,22 @@ def submit_records(
         r.id: r
         for r in db.query(DataRecord)
         .filter(DataRecord.id.in_(record_ids), DataRecord.file_id == file_id)
+        .order_by(DataRecord.id)
+        .with_for_update()
         .all()
     }
+    for item in submissions:
+        record = records_by_id.get(item.get("id"))
+        if not record or not record_visible_to_user(record, userid, user_group, user_role):
+            raise HTTPException(409, "A row is no longer available. Nothing was saved. "
+                                "Copy your unsaved changes before reloading.")
 
     for submission in submissions:
         record_id = submission.get("id")
         data = submission.get("data", {})
 
-        record = records_by_id.get(record_id)
-        if record is not None and not record_visible_to_user(record, userid, user_group, user_role):
-            continue
-        can_vet = record is not None and user_can_vet_record(record, userid, user_group, user_role)
+        record = records_by_id[record_id]
+        can_vet = user_can_vet_record(record, userid, user_group, user_role)
 
         # Vetted-lock: once the vetter marks the record as vetted, the owner
         # may no longer submit changes. Only the vetter (who can also unset
@@ -434,16 +450,7 @@ def submit_records(
 
     for submission in submissions:
         record_id = submission.get("id")
-        if record_id is None:
-            continue
-
-        record = records_by_id.get(record_id)
-        if record is None:
-            continue
-
-        # Determine access: user must be the owner or an assigned vetter.
-        if not record_visible_to_user(record, userid, user_group, user_role):
-            continue
+        record = records_by_id[record_id]
         can_vet = user_can_vet_record(record, userid, user_group, user_role)
 
         new_data = dict(submission.get("data", {}))

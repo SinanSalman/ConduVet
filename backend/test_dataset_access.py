@@ -169,3 +169,56 @@ class AccessAPI(unittest.TestCase):
         with self.session() as db:
             self.assertFalse(db.get(DataRecord, 1).is_locked)
             self.assertTrue(db.get(DataRecord, 3).is_locked)
+
+    def test_batch_conflict(self):
+        from models.db_models import DataRecord
+        for missing in (999, 3, 2):
+            response = self.client.post("/api/files/1/submit", json=[
+                {"id": 1, "data": {"Fixed": "ok", "Other": "draft"}},
+                {"id": missing, "data": {}},
+            ])
+            self.assertEqual(response.status_code, 409)
+            with self.session() as db:
+                self.assertNotIn("Other", db.get(DataRecord, 1).record_data)
+
+    def test_current_export_scope(self):
+        from models.db_models import AppUser, DataRecord
+        self.uid = "V"
+        with self.session.begin() as db:
+            record = db.get(DataRecord, 1)
+            record.group_name = "DXB"
+        def scope():
+            return self.client.get("/api/files/1/access?include_records=true").json()
+        self.assertIn(1, scope()["record_ids"])
+        with self.session.begin() as db:
+            db.get(AppUser, "V").group_name = "AUH"
+        current = scope()
+        self.assertEqual(current["group"], "AUH")
+        self.assertNotIn(1, current["record_ids"])
+
+    def test_roster_wait_does_not_block_event_loop(self):
+        import tempfile
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        from models.db_models import AppConfig
+        from sqlalchemy import event
+        waiting = Event()
+        with tempfile.TemporaryDirectory() as directory, self.client as client:
+            with self.session.begin() as db:
+                db.add(AppConfig(title="Test", admin_account="ADMIN", admin_pass_hash="test",
+                                 users_file_path=directory + "/users.csv"))
+            def query(conn, cursor, statement, *args):
+                if "data_files" in statement and "FOR UPDATE" in statement:
+                    waiting.set()
+            event.listen(self.session.kw["bind"], "before_cursor_execute", query)
+            roster = "userid,name,password,email,group,role\nD,D,,d@example.org,DXB,Normal\n"
+            with ThreadPoolExecutor() as pool, self.session() as db:
+                db.query(DataFile).filter_by(id=1).with_for_update(read=True).one()
+                upload = pool.submit(client.post, "/api/admin/config/users",
+                                     files={"users_file": ("users.csv", roster)})
+                try:
+                    self.assertTrue(waiting.wait(3))
+                    self.assertEqual(pool.submit(client.get, "/api/files").result(2).status_code, 200)
+                finally:
+                    db.rollback()
+                self.assertEqual(upload.result().status_code, 200)

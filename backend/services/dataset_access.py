@@ -1,5 +1,5 @@
 """Dataset admission precedes all record-level permissions."""
-from services.access_control import normalize_tag
+from services.access_control import normalize_tag, record_visible_to_user
 
 
 def migrate_access(conn):
@@ -48,6 +48,7 @@ def release_excluded_locks(db, files):
         AppUser, AppUser.userid == DataRecord.locked_by
     ).filter(DataRecord.file_id.in_(policies), DataRecord.is_locked.is_(True))
     for record, user in locks:
-        if not user or not can_access(policies[record.file_id], user.group_name):
+        if (not user or not can_access(policies[record.file_id], user.group_name)
+                or not record_visible_to_user(record, user.userid, user.group_name, user.role)):
             record.is_locked = False
             record.locked_by = record.locked_at = None

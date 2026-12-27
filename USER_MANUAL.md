@@ -6,7 +6,7 @@ On the admin Files tab, choose **Manage access** on a file card. New uploads and
 
 Click **Active** to suspend all user access immediately. Admins can still edit, download and change the audience. Click **Inactive** to restore the saved audience. **Remove** remains separate. Inactive files still reserve their filenames. Access settings stay in the database and do not travel with Excel downloads.
 
-Excluded users and vetters cannot list, open or submit the dataset even if they own records. Existing row and field rules still apply to admitted users. Revocation releases affected locks immediately. Open screens check on focus and every 10 seconds while connected. The next confirmed denial discards unsaved browser edits and returns the user to the dashboard. Already saved rows and downloaded copies remain.
+Excluded users and vetters cannot list, open or submit the dataset even if they own records. Existing row and field rules still apply to admitted users. Revocation releases affected locks immediately. Open screens check on focus and every 10 seconds while connected. The next confirmed denial discards unsaved browser edits and returns the user to the dashboard. A change to your group or role also closes the grid and discards unsaved edits so you can reopen it with current permissions. Excel export checks that every displayed row is still available. Already saved rows and downloaded copies remain.
 
 Welcome to ConduVet! This manual will guide you through all the features of the application and help you work effectively with your datasets.
 

@@ -690,7 +690,7 @@ async def update_config_yaml(
 # ---------------------------------------------------------------------------
 
 @router.post("/config/users")
-async def update_config_users(
+def update_config_users(
     users_file: UploadFile = File(...),
     _admin=Depends(get_current_admin),
     db: Session = Depends(get_db),
@@ -700,7 +700,7 @@ async def update_config_users(
     if config is None:
         raise HTTPException(status_code=404, detail="Not configured")
 
-    users_content = await users_file.read()
+    users_content = users_file.file.read()
     users = _parse_users_csv(users_content)
 
     # Persist updated users file to disk
@@ -710,21 +710,17 @@ async def update_config_users(
     with open(users_file_path, "wb") as fh:
         fh.write(users_content)
 
+    # Hash before locking so users can keep working during a large import.
+    replacements = [
+        AppUser(userid=u["userid"], name=u["name"], email=u["email"],
+                group_name=u["group"], role=u["role"], password_hash=pwd_context.hash(u["password"] or ""))
+        for u in users
+    ]
     # Match the dataset-first lock order used by user requests.
     files = db.query(DataFile).filter_by(is_active=True).order_by(DataFile.id).with_for_update().all()
     # Replace all user records
     db.query(AppUser).delete()
-    for u in users:
-        pwd_hash = pwd_context.hash(u["password"]) if u["password"] else pwd_context.hash("")
-        db.add(AppUser(
-            userid=u["userid"],
-            name=u["name"],
-            email=u["email"],
-            group_name=u["group"],
-            role=u["role"],
-            password_hash=pwd_hash,
-        ))
-
+    db.add_all(replacements)
     db.flush()
     release_excluded_locks(db, files)
     db.commit()

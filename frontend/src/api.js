@@ -401,9 +401,10 @@ export async function updateFileAccess(fileId, changes) {
   return (await adminApi.patch(`/admin/files/${fileId}/access`, changes)).data
 }
 
-export async function checkFileAccess(fileId, signal) {
-  const result = await api.get(`/files/${fileId}/access`, { signal, timeout: 8000 })
+export async function checkFileAccess(fileId, signal, includeRecords = false) {
+  const result = await api.get(`/files/${fileId}/access`, { signal, timeout: 8000, params: { include_records: includeRecords } })
   if (result.data?.ok !== true) throw new Error('Could not verify dataset access.')
+  return result.data
 }
 
 // Include history, lock and edit requests made by nested grid components.

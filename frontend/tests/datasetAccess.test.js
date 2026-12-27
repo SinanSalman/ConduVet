@@ -58,3 +58,16 @@ test('rechecking a resumed tab catches denial and ignores disposed sessions', as
   assert.equal(await old.verify(), false)
   assert.equal(notices, 1)
 })
+
+test('all to named groups warns even when every named group is selected', () => {
+  assert.equal(accessPreview(['ALL'], ['AUH'], ['AUH'], '').dropsUnnamed, true)
+})
+
+test('a changed profile or missing row blocks cached exports', async () => {
+  const { sameProfile, canExport } = await import('../src/utils/datasetSession.js')
+  const access = { group: 'DXB', role: 'Vetter', record_ids: [1, 2] }
+  assert.equal(sameProfile(access, 'AUH', 'Vetter'), false)
+  assert.equal(sameProfile(access, 'DXB', 'Normal'), false)
+  assert.equal(canExport(access, [1, 3]), false)
+  assert.equal(canExport(access, [2, 1]), true)
+})

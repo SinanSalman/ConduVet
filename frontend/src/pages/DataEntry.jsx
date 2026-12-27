@@ -1,4 +1,4 @@
-import { monitorAccess } from '../utils/datasetSession'
+import { monitorAccess, sameProfile } from '../utils/datasetSession'
 import { fieldAccess } from '../utils/fieldAccess'
 import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
@@ -10,6 +10,8 @@ import DuplicateIcon from '../assets/icons/duplicate-record.svg'
 import {
   getUserSchema,
   checkFileAccess,
+  setUserGroup,
+  setUserRole,
   watchFileRequests,
   getUserRecords,
   addNewRecord,
@@ -450,7 +452,21 @@ function DataGrid({ fileId, isAdmin }) {
 
   useEffect(() => {
     if (isAdmin) return
-    const monitor = monitorAccess(signal => checkFileAccess(fileId, signal), () => {
+    const monitor = monitorAccess(async (signal, includeRecords) => {
+      const access = await checkFileAccess(fileId, signal, includeRecords)
+      if (!signal.aborted && !sameProfile(access, currentUserGroup, currentUserRole)) {
+        // Previously loaded rows and history can belong to a different vetting scope.
+        monitor.dispose()
+        setUserGroup(access.group)
+        setUserRole(access.role)
+        dirtyIds.current.clear()
+        setPaused(true)
+        navigate('/dashboard', { replace: true, state: {
+          accessNotice: 'Your group or role changed. Reopen the dataset to see your current records. Unsaved edits were discarded.',
+        } })
+      }
+      return access
+    }, () => {
       const accessNotice = opened.current
         ? 'Your access to this dataset has been revoked. Any unsaved edits were discarded.'
         : 'This dataset is unavailable.'
@@ -508,9 +524,13 @@ function DataGrid({ fileId, isAdmin }) {
         'The export will include visible unsaved changes. Download without submitting them?'
       )) return
       setExporting(true)
+      const rowIds = []
+      if (!isAdmin) api.forEachNodeAfterFilterAndSort(node => {
+        if (node.data) rowIds.push(node.data.id)
+      })
       const snapshot = snapshotView(api, history.index, showEdits)
       const bytes = await writeViewXlsx(snapshot)
-      if (!isAdmin && !(await session.current.verify())) {
+      if (!isAdmin && !(await session.current.verify(rowIds))) {
         setExportError('Unable to verify access. Download cancelled.')
         return
       }
@@ -789,6 +809,7 @@ function DataGrid({ fileId, isAdmin }) {
   useEffect(() => {
     const refreshInterval = setInterval(async () => {
       try {
+        if (!isAdmin && !(await session.current.verify())) return
         const freshRecords = await (isAdmin ? getAdminRecords(fileId) : getUserRecords(fileId))
 
         refresh()

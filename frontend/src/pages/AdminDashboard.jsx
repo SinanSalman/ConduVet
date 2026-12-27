@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   getAdminFiles,
+  updateFileAccess,
   uploadFile,
   deleteFile,
   downloadFile,
@@ -14,13 +15,37 @@ import {
   resetAllData,
   clearAllLocalStorage,
 } from '../api'
+import DatasetAccessDialog from '../components/DatasetAccessDialog'
 import ReportViewer from '../components/ReportViewer'
 import { formatDate } from '../utils/schemaHelpers.jsx'
 
 const TABS = ['Files', 'Reports', 'Configuration']
 
 // ── File card ──────────────────────────────────────────────────────────────────
-function FileCard({ file, onEdit, onDownload, onDelete }) {
+function FileCard({ file, onEdit, onDownload, onDelete, onUpdated, reload }) {
+  const [managing, setManaging] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [conflict, setConflict] = useState(false)
+  const active = file.user_access_enabled
+  const action = active ? 'Deactivate' : 'Reactivate'
+
+  async function save(changes) {
+    setSaving(true)
+    setError('')
+    try {
+      const updated = await updateFileAccess(file.id, { ...changes, access_revision: file.access_revision })
+      onUpdated(updated)
+      setManaging(false)
+    } catch (err) {
+      setConflict(err.response?.status === 409)
+      const detail = err.response?.data?.detail
+      setError(typeof detail === 'string' ? detail : 'Could not update access. Please try again.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const [confirming, setConfirming] = useState(false)
 
   return (
@@ -36,16 +61,30 @@ function FileCard({ file, onEdit, onDownload, onDelete }) {
             <span>Uploaded {formatDate(file.uploaded_at)}</span>
           </div>
         </div>
-        <span
-          className={`text-xs px-2 py-1 rounded-full shrink-0 ${
-            file.is_active
-              ? 'bg-green-100 text-green-700'
-              : 'bg-gray-100 text-gray-500'
-          }`}
-        >
-          {file.is_active ? 'Active' : 'Inactive'}
-        </span>
+        <button type="button" disabled={saving || conflict}
+          aria-label={action + ' ' + (file.display_name || file.filename)}
+          title={active ? 'Deactivate for all users and discard unsaved edits' : 'Reactivate with saved groups'}
+          onClick={() => save({ user_access_enabled: !active })}
+          className={`text-xs px-3 py-1 rounded-full shrink-0 disabled:opacity-50 hover:underline ${
+            active ? 'bg-green-100 text-green-700' : 'bg-gray-200 text-gray-700'
+          }`}>
+          {active ? 'Active' : 'Inactive'}
+        </button>
       </div>
+      <div className="flex gap-2 items-center justify-between mt-4 border-t pt-3">
+        <div className="flex flex-wrap min-w-0 gap-1">
+          {file.allowed_groups.map(group => <span key={group}
+            className="text-blue-800 bg-blue-50 rounded-full px-2 py-1 text-xs font-medium break-all">{group}</span>)}
+        </div>
+        <button disabled={saving || conflict} onClick={() => { setError(''); setManaging(true) }}
+          className="text-blue-700 text-sm font-medium shrink-0 hover:underline">Manage access</button>
+      </div>
+      {managing ? <DatasetAccessDialog file={file} saving={saving} onSave={save}
+        onClose={() => { setManaging(false); if (!conflict) setError('') }}
+        error={error} conflict={conflict} reload={reload} />
+        : error && <p role="alert" className="mt-2 text-sm text-red-700">{error}
+          {conflict && <button onClick={reload} className="ml-2 underline">Reload files</button>}
+        </p>}
 
       <div className="flex gap-2 mt-4">
         <button
@@ -275,6 +314,9 @@ function FilesTab({ onEditFile }) {
               onEdit={onEditFile}
               onDownload={handleDownload}
               onDelete={handleDelete}
+              reload={loadFiles}
+              onUpdated={changes => setFiles(prev => prev.map(item =>
+                item.id === f.id ? { ...item, ...changes } : item))}
             />
           ))}
         </div>

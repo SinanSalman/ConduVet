@@ -392,3 +392,11 @@ export async function deleteRecord(fileId, recordId, isAdmin = false) {
   const res = await apiClient.delete(endpoint)
   return res.data
 }
+
+export async function getAccessGroups() {
+  return (await adminApi.get('/admin/access-groups')).data
+}
+
+export async function updateFileAccess(fileId, changes) {
+  return (await adminApi.patch(`/admin/files/${fileId}/access`, changes)).data
+}

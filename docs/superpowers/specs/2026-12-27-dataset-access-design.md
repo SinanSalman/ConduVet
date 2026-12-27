@@ -10,6 +10,19 @@ The chosen design stores access in the database. It allows immediate changes wit
 
 The selected file-card dialog keeps the Files tab compact and focuses on one dataset. The alternative inline editor kept other cards visible but took space beneath the list.
 
+## Temporary deactivation
+
+The status button on each admin file card toggles between Active and Inactive. A new upload starts active. Inactive datasets stay on the admin dashboard with all admin actions available, including viewing, editing, downloading, changing groups and reactivating. Hide them from every ordinary user and vetter, including owners and members of selected groups. Inactivity takes precedence over ALL and individual group permissions.
+
+    Faculty Workload                         [ Active ]
+    AUH  DXB                           [ Manage access ]
+
+Click Active to deactivate. Show the new status only after the server confirms the change. Click Inactive to reactivate with the currently saved group selection. Make the next action clear through an accessible button label and tooltip. Keep the group selection, schema, records and history intact. Reactivation never resets the group selection to ALL. Apply the same immediate denial, lock release, export check, dashboard refresh and unsaved-edit handling as group revocation. Reactivation does not restore discarded edits or locks.
+
+The current Delete action already sets DataFile.is_active to false and removes the card from admin listings. Reusing that flag alone would hide the reactivation control or expose previously deleted files. Keep Delete unchanged. Add a separate non-null user_access_enabled boolean defaulting to true. Use it for the card status on non-deleted datasets. Only a non-deleted, enabled dataset with a matching access policy is available through user routes. Previously deleted files stay deleted. Inactive datasets still reserve their filenames.
+
+Use an admin-only update with an explicit target state and expected prior state. Serialize it with group changes and user writes. Release all affected user locks within the same transaction on deactivation. Reject changes to deleted files. Keep the previous status and report failures if the transaction fails.
+
 ## Admin experience
 
 Each file card shows ALL or the saved group names and a Manage access button. The dialog identifies the dataset and offers two mutually exclusive choices.
@@ -37,5 +50,7 @@ Populate the searchable checklist from distinct registered group names, excludin
 Revocation discards only unsubmitted browser changes. ConduVet commits a new empty record immediately when a user adds or copies a row. Preserve that committed row and its history. A missing record within a still-accessible file should trigger a file access check before discarding edits, since another user might simply have deleted that row.
 
 ## Acceptance checks
+
+Deactivate a restricted file during active edits and verify both owners and vetters lose access while admins can still edit. Change the allowed groups while inactive and verify that reactivating grants access only to the updated selection. Repeat with ALL. Check persistence across restarts, failed updates, repeated clicks, filename conflicts and continued invisibility of previously deleted files.
 
 Test migration twice, upload defaults, ALL reset, rejected selections, stale edits and roster replacement. Exercise allowed and denied groups including vetters and owners across every user route, direct links, cross-file IDs and browser export. Verify existing permissions within allowed datasets and admin access. Use two sessions to revoke DXB while AUH retains access. Check immediate server denial, lock cleanup, concurrent submissions, notification and dashboard removal on refresh. Verify network errors alone never discard edits. Test dialog search, warning, save and cancel. Leave endpoint payload details, component factoring and test fixtures to the implementer.

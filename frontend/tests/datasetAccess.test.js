@@ -19,3 +19,42 @@ test('search preserves selections, unavailable names and revocation preview', ()
   assert.deepEqual(accessPreview(['OLD'], draft, ['AUH'], '').visible, ['AUH', 'OLD'])
   assert.deepEqual(accessPreview(['DXB'], ['AUH'], ['AUH'], '').lost, ['DXB'])
 })
+
+import { monitorAccess } from '../src/utils/datasetSession.js'
+
+test('row-only 404 and outage keep drafts, failed rechecks block export', async () => {
+  let denied = false
+  let checks = 0
+  const monitor = monitorAccess(async () => {
+    if (++checks === 2) throw new Error('offline')
+  }, () => { denied = true })
+  await monitor.missing('Record not found')
+  assert.equal(await monitor.verify(), false)
+  assert.equal(checks, 2)
+  assert.equal(denied, false)
+  assert.equal(await monitor.verify(), true)
+})
+
+test('revocation is terminal even with late replies and repeated denials', async () => {
+  let resolve
+  let notices = 0
+  const monitor = monitorAccess(() => new Promise(done => { resolve = done }), () => notices++)
+  const pending = monitor.verify()
+  monitor.missing('File not found')
+  monitor.missing('File not found')
+  resolve()
+  assert.equal(await pending, false)
+  assert.equal(notices, 1)
+  assert.equal(monitor.signal.aborted, true)
+})
+
+test('rechecking a resumed tab catches denial and ignores disposed sessions', async () => {
+  let notices = 0
+  const check = async () => { throw { response: { status: 404, data: { detail: 'File not found' } } } }
+  const monitor = monitorAccess(check, () => notices++)
+  assert.equal(await monitor.verify(), false)
+  const old = monitorAccess(check, () => notices++)
+  old.dispose()
+  assert.equal(await old.verify(), false)
+  assert.equal(notices, 1)
+})

@@ -1,4 +1,12 @@
-# ConduVet v0.4 — Technical Specification
+# ConduVet v0.5 — Technical Specification
+
+## Dataset access in 0.5
+
+On the admin Files tab, choose **Manage access** on a file card. New uploads and existing datasets initially allow **ALL** groups. Choose **Selected groups only**, search the registered groups, select at least one and save. **ALL** clears individual selections. A user with group value ALL has no special privileges. Unavailable names remain saved until removed. Reusing a group name restores membership.
+
+Click **Active** to suspend all user access immediately. Admins can still edit, download and change the audience. Click **Inactive** to restore the saved audience. **Remove** remains separate. Inactive files still reserve their filenames. Access settings stay in the database and do not travel with Excel downloads.
+
+Excluded users and vetters cannot list, open or submit the dataset even if they own records. Existing row and field rules still apply to admitted users. Revocation releases affected locks immediately. Open screens check on focus and every 10 seconds while connected. The next confirmed denial discards unsaved browser edits and returns the user to the dashboard. Already saved rows and downloaded copies remain.
 
 ## Overview
 
@@ -626,7 +634,7 @@ conduvet/
 
 ## Notes for Implementation
 
-The frontend footer displays `ConduVet v0.4` and FastAPI exposes version `0.4.0`. The production Nginx configuration applies Content-Security-Policy and Permissions-Policy to all responses using `always`. Scripts and API connections are restricted to the same origin. Camera, microphone and geolocation are disabled. Verify the headers with `tests/security_headers.py` and run `npm test` from `frontend/` for saved-edit and workbook tests.
+The frontend footer displays `ConduVet v0.5` and FastAPI exposes version `0.5.0`. The production Nginx configuration applies Content-Security-Policy and Permissions-Policy to all responses using `always`. Scripts and API connections are restricted to the same origin. Camera, microphone and geolocation are disabled. Verify the headers with `tests/security_headers.py` and run `npm test` from `frontend/` for saved-edit and workbook tests.
 
 - The `schema_parser.py` module is critical. It must parse all data type patterns (including `Boolean`) and the `depends_on` expression language. Build and unit-test it independently before wiring into the grid.
 - AG Grid column definitions should be generated client-side from the schema API response so that adding a new file automatically produces the correct grid configuration without frontend code changes.

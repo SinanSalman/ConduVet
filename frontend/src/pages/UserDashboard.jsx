@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useLocation } from 'react-router-dom'
 import { getUserFiles, clearUserToken, getUserName } from '../api'
 
 export default function UserDashboard() {
   const navigate = useNavigate()
+  const { state } = useLocation()
   const [files, setFiles] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -11,15 +12,28 @@ export default function UserDashboard() {
   const userName = getUserName() || 'User'
 
   useEffect(() => {
-    getUserFiles()
-      .then(data => {
+    let sequence = 0
+    async function refresh() {
+      const request = ++sequence
+      try {
+        const data = await getUserFiles()
+        if (request !== sequence) return
         setFiles(data || [])
-        setLoading(false)
-      })
-      .catch(err => {
-        setError(err.response?.data?.detail || 'Failed to load files')
-        setLoading(false)
-      })
+        setError(null)
+      } catch (err) {
+        if (request === sequence) setError(err.response?.data?.detail || 'Failed to load files')
+      } finally {
+        if (request === sequence) setLoading(false)
+      }
+    }
+    refresh()
+    const timer = setInterval(refresh, 10000)
+    window.addEventListener('focus', refresh)
+    return () => {
+      sequence++
+      clearInterval(timer)
+      window.removeEventListener('focus', refresh)
+    }
   }, [])
 
   function handleLogout() {
@@ -48,6 +62,9 @@ export default function UserDashboard() {
           </button>
         </div>
 
+        {state?.accessNotice && <p role="status" className="mb-5 p-4 text-sm rounded-lg bg-amber-50 text-amber-900">
+          {state.accessNotice}
+        </p>}
         {/* File list */}
         {loading && (
           <div className="text-center py-16 text-gray-400">Loading datasets…</div>

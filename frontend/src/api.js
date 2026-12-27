@@ -400,3 +400,28 @@ export async function getAccessGroups() {
 export async function updateFileAccess(fileId, changes) {
   return (await adminApi.patch(`/admin/files/${fileId}/access`, changes)).data
 }
+
+export async function checkFileAccess(fileId, signal) {
+  const result = await api.get(`/files/${fileId}/access`, { signal, timeout: 8000 })
+  if (result.data?.ok !== true) throw new Error('Could not verify dataset access.')
+}
+
+// Include history, lock and edit requests made by nested grid components.
+export function watchFileRequests(fileId, monitor) {
+  const prefix = `/files/${fileId}/`
+  const request = api.interceptors.request.use(config => {
+    if (config.url.startsWith(prefix)) config.signal = monitor.signal
+    return config
+  })
+  const response = api.interceptors.response.use(undefined, error => {
+    const url = error.config?.url || ''
+    if (url.startsWith(prefix) && url !== prefix + 'access' && error.response?.status === 404) {
+      monitor.missing(error.response.data?.detail)
+    }
+    return Promise.reject(error)
+  })
+  return () => {
+    api.interceptors.request.eject(request)
+    api.interceptors.response.eject(response)
+  }
+}

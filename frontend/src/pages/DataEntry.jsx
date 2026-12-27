@@ -1,3 +1,4 @@
+import { monitorAccess } from '../utils/datasetSession'
 import { fieldAccess } from '../utils/fieldAccess'
 import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
@@ -8,6 +9,8 @@ import DuplicateIcon from '../assets/icons/duplicate-record.svg'
 
 import {
   getUserSchema,
+  checkFileAccess,
+  watchFileRequests,
   getUserRecords,
   addNewRecord,
   submitRecords,
@@ -439,6 +442,59 @@ function DataGrid({ fileId, isAdmin }) {
   const [exportError, setExportError] = useState('')
   const historyBusy = history.loading || ((showEdits || editedOnly) && !!history.failure)
 
+  const session = useRef(null)
+  const opened = useRef(false)
+  const returnTimer = useRef(null)
+  const [paused, setPaused] = useState(false)
+  const [offline, setOffline] = useState(false)
+
+  useEffect(() => {
+    if (isAdmin) return
+    const monitor = monitorAccess(signal => checkFileAccess(fileId, signal), () => {
+      const accessNotice = opened.current
+        ? 'Your access to this dataset has been revoked. Any unsaved edits were discarded.'
+        : 'This dataset is unavailable.'
+      dirtyIds.current.clear()
+      setPaused(true)
+      setRowData([])
+      setFocusedCell(null)
+      navigate('/dashboard', { replace: true, state: { accessNotice } })
+    })
+    session.current = monitor
+    const unwatch = watchFileRequests(fileId, monitor)
+    let generation = 0
+    async function resume() {
+      const attempt = ++generation
+      setPaused(true)
+      if (document.hidden) return
+      const allowed = await monitor.verify()
+      if (attempt !== generation || monitor.signal.aborted) return
+      setOffline(!allowed)
+      setPaused(!allowed)
+    }
+    window.addEventListener('focus', resume)
+    document.addEventListener('visibilitychange', resume)
+
+    return () => {
+      monitor.dispose()
+      unwatch()
+      clearTimeout(returnTimer.current)
+      window.removeEventListener('focus', resume)
+      document.removeEventListener('visibilitychange', resume)
+    }
+  }, [fileId, isAdmin, navigate])
+
+  useEffect(() => {
+    if (!offline) return
+    const timer = setInterval(async () => {
+      if (!document.hidden && await session.current.verify() && !document.hidden) {
+        setOffline(false)
+        setPaused(false)
+      }
+    }, 10000)
+    return () => clearInterval(timer)
+  }, [offline])
+
   async function handleExport() {
     const api = gridRef.current?.api
     if (!api || exporting || historyBusy) return
@@ -454,7 +510,11 @@ function DataGrid({ fileId, isAdmin }) {
       setExporting(true)
       const snapshot = snapshotView(api, history.index, showEdits)
       const bytes = await writeViewXlsx(snapshot)
-      if (api.isDestroyed()) return
+      if (!isAdmin && !(await session.current.verify())) {
+        setExportError('Unable to verify access. Download cancelled.')
+        return
+      }
+      if (api.isDestroyed() || session.current?.signal.aborted || document.hidden) return
       const link = document.createElement('a')
       link.download = exportFilename(displayName || `File ${fileId}`)
       link.href = URL.createObjectURL(new Blob([bytes], {
@@ -670,6 +730,7 @@ function DataGrid({ fileId, isAdmin }) {
   }), [])
 
   useEffect(() => {
+    let live = true
     async function load() {
       setLoading(true)
       setError(null)
@@ -679,10 +740,12 @@ function DataGrid({ fileId, isAdmin }) {
           isAdmin ? getAdminRecords(fileId) : getUserRecords(fileId),
         ])
 
+        if (!live) return
         // Handle new schema response format with display_name and fields
         const schemaFields = schemaData?.fields || schemaData || []
         const datasetName = schemaData?.display_name || ''
 
+        opened.current = true
         setSchema(schemaFields)
         setDisplayName(datasetName)
         // Normalize legacy Excel values before editing, without changing protected data on submit.
@@ -713,12 +776,13 @@ function DataGrid({ fileId, isAdmin }) {
           }
         }
       } catch (err) {
-        setError(err.response?.data?.detail || 'Failed to load data')
+        if (live) setError(err.response?.data?.detail || 'Failed to load data')
       } finally {
-        setLoading(false)
+        if (live) setLoading(false)
       }
     }
     load()
+    return () => { live = false }
   }, [fileId, isAdmin])
 
   // Periodically refresh records and lock status to detect changes from other users
@@ -902,14 +966,6 @@ function DataGrid({ fileId, isAdmin }) {
         refresh(true)
         dirtyIds.current.clear()
         setNewRecordIds(new Set())  // Clear new record tracking after submit
-        // Unlock records for admin
-        for (const record of payload) {
-          try {
-            await unlockRecord(fileId, record.id)
-          } catch (err) {
-            console.error('Failed to unlock record:', err)
-          }
-        }
       } else {
         const result = await submitRecords(fileId, payload)
         setSubmitMsg({
@@ -935,7 +991,7 @@ function DataGrid({ fileId, isAdmin }) {
           })
           return updated
         })
-        setTimeout(() => navigate('/dashboard'), 1500)
+        if (!session.current.signal.aborted) returnTimer.current = setTimeout(() => navigate('/dashboard'), 1500)
       }
     } catch (err) {
       const detail = err.response?.data?.detail
@@ -992,7 +1048,11 @@ function DataGrid({ fileId, isAdmin }) {
   }
 
   return (
-    <div className="flex flex-col h-full">
+    <>
+      {paused && <div role="status" className="p-8 text-center text-gray-600">
+        {offline ? 'Unable to verify access. Your edits are preserved. Retrying…' : 'Checking access…'}
+      </div>}
+      <div className={paused ? 'invisible pointer-events-none h-full' : 'flex flex-col h-full'}>
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-white border-b border-gray-200 shrink-0">
         <div className="flex items-center gap-3">
@@ -1161,6 +1221,7 @@ function DataGrid({ fileId, isAdmin }) {
           </div>
         </div>
       )}
-    </div>
+      </div>
+    </>
   )
 }
